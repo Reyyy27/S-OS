@@ -89,3 +89,10 @@ sys_uptime(void)
   release(&tickslock);
   return xticks;
 }
+
+int
+sys_shutdown(void)
+{
+  outb(0xf4, 0x10);
+  return 0;
+}

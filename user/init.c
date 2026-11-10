@@ -57,6 +57,7 @@ main(void)
     printf(1, "  1. Start shell\n");
     printf(1, "  2. System information\n");
     printf(1, "  3. Command help\n");
+    printf(1, "  4. Exit SOS\n");
     printf(1, "Select an option: ");
 
     gets(input, sizeof(input));
@@ -71,8 +72,12 @@ main(void)
     case 3:
       show_help();
       break;
+    case 4:
+      shutdown();
+      printf(1, "Exit is not supported by this emulator.\n");
+      break;
     default:
-      printf(1, "Invalid option. Choose 1, 2, or 3.\n");
+      printf(1, "Invalid option. Choose 1, 2, 3, or 4.\n");
       break;
     }
   }
