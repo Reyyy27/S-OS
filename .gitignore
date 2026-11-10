@@ -5,6 +5,10 @@ _*
 *.asm
 *.sym
 *.img
+*.o
+/xv6.img
+/fs.img
+build/
 vectors.S
 bootblock
 entryother
@@ -13,5 +17,4 @@ initcode.out
 /kernelmemfs
 /mkfs
 .gdbinit
-build/
 boot/vectors.S
