@@ -20,4 +20,11 @@
 #define SYS_link   19
 #define SYS_mkdir  20
 #define SYS_close  21
-#define SYS_shutdown 22
+#define SYS_meminfo 22
+#define SYS_stub23  23
+#define SYS_stub24  24
+#define SYS_stub25  25
+#define SYS_stub26  26
+#define SYS_stub27  27
+#define SYS_stub28  28
+#define SYS_shutdown 29

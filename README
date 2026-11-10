@@ -18,7 +18,10 @@ Build and run in Ubuntu or WSL with the required 32-bit GCC tools and QEMU:
     make qemu
 
 At startup, choose 1 to open the shell, 2 for system information, 3 for
-the command list, or 4 to exit QEMU.
+the command list, or 4 to exit QEMU. In the shell, type `exit` to return to
+the SOS menu. The shell prompt is `SOS> `. Run `about` for project
+information, `help` for the command list, and `meminfo` for physical memory
+statistics.
 
 Original xv6 documentation follows.
 

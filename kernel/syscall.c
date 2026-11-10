@@ -103,6 +103,13 @@ extern int sys_unlink(void);
 extern int sys_wait(void);
 extern int sys_write(void);
 extern int sys_uptime(void);
+extern int sys_meminfo(void);
+extern int sys_stub23(void);
+extern int sys_stub24(void);
+extern int sys_stub25(void);
+extern int sys_stub26(void);
+extern int sys_stub27(void);
+extern int sys_stub28(void);
 extern int sys_shutdown(void);
 
 static int (*syscalls[])(void) = {
@@ -127,6 +134,13 @@ static int (*syscalls[])(void) = {
 [SYS_link]    sys_link,
 [SYS_mkdir]   sys_mkdir,
 [SYS_close]   sys_close,
+[SYS_meminfo] sys_meminfo,
+[SYS_stub23]  sys_stub23,
+[SYS_stub24]  sys_stub24,
+[SYS_stub25]  sys_stub25,
+[SYS_stub26]  sys_stub26,
+[SYS_stub27]  sys_stub27,
+[SYS_stub28]  sys_stub28,
 [SYS_shutdown] sys_shutdown,
 };
 

@@ -9,9 +9,10 @@ static void
 show_help(void)
 {
   printf(1, "\nSOS commands available in the shell:\n");
-  printf(1, "  cat echo grep kill ln ls mkdir rm\n");
+  printf(1, "  about help meminfo cat echo grep kill ln ls mkdir rm\n");
   printf(1, "  stressfs usertests wc zombie\n");
-  printf(1, "  Use cd <directory> to change directories.\n\n");
+  printf(1, "  Use cd <directory> to change directories.\n");
+  printf(1, "  Use exit to return to the SOS menu.\n\n");
 }
 
 static void

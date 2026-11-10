@@ -96,3 +96,51 @@ sys_shutdown(void)
   outb(0xf4, 0x10);
   return 0;
 }
+
+int
+sys_meminfo(void)
+{
+  int *total, *free;
+
+  if(argptr(0, (void*)&total, sizeof(*total)) < 0 ||
+     argptr(1, (void*)&free, sizeof(*free)) < 0)
+    return -1;
+  kmeminfo(total, free);
+  return 0;
+}
+
+int
+sys_stub23(void)
+{
+  return 0;
+}
+
+int
+sys_stub24(void)
+{
+  return 0;
+}
+
+int
+sys_stub25(void)
+{
+  return 0;
+}
+
+int
+sys_stub26(void)
+{
+  return 0;
+}
+
+int
+sys_stub27(void)
+{
+  return 0;
+}
+
+int
+sys_stub28(void)
+{
+  return 0;
+}

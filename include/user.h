@@ -23,6 +23,13 @@ int getpid(void);
 char* sbrk(int);
 int sleep(int);
 int uptime(void);
+int meminfo(int*, int*);
+int stub23(void);
+int stub24(void);
+int stub25(void);
+int stub26(void);
+int stub27(void);
+int stub28(void);
 int shutdown(void);
 
 // ulib.c

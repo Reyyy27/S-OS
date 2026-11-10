@@ -178,14 +178,17 @@ mkfs: tools/mkfs.c include/fs.h
 .PRECIOUS: %.o
 
 UPROGS=\
+	_about\
 	_cat\
 	_echo\
 	_forktest\
 	_grep\
+	_help\
 	_init\
 	_kill\
 	_ln\
 	_ls\
+	_meminfo\
 	_mkdir\
 	_rm\
 	_sh\

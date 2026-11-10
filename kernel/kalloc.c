@@ -23,6 +23,8 @@ struct {
   struct run *freelist;
 } kmem;
 
+static int total_pages;
+
 // Initialization happens in two phases.
 // 1. main() calls kinit1() while still using entrypgdir to place just
 // the pages mapped by entrypgdir on free list.
@@ -48,8 +50,27 @@ freerange(void *vstart, void *vend)
 {
   char *p;
   p = (char*)PGROUNDUP((uint)vstart);
-  for(; p + PGSIZE <= (char*)vend; p += PGSIZE)
+  for(; p + PGSIZE <= (char*)vend; p += PGSIZE){
+    total_pages++;
     kfree(p);
+  }
+}
+
+void
+kmeminfo(int *total, int *free)
+{
+  struct run *r;
+  int free_pages;
+
+  if(kmem.use_lock)
+    acquire(&kmem.lock);
+  free_pages = 0;
+  for(r = kmem.freelist; r; r = r->next)
+    free_pages++;
+  *total = total_pages;
+  *free = free_pages;
+  if(kmem.use_lock)
+    release(&kmem.lock);
 }
 //PAGEBREAK: 21
 // Free the page of physical memory pointed at by v,
@@ -93,4 +114,3 @@ kalloc(void)
     release(&kmem.lock);
   return (char*)r;
 }
-
