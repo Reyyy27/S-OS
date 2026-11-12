@@ -29,8 +29,8 @@ berkas, dan proteksi.
 | 1 | Boot dan CLI | Bootloader xv6, logo ASCII, menu boot, shell `sh` dengan prompt `SOS>` dan perintah buatan | `about`, `help`, `meminfo`, `ps` | `[ ]` logo dan menu ada; perintah buatan belum |
 | 2 | Proses dan thread | Tabel proses xv6 dengan status dipetakan ke New/Ready/Running/Waiting/Terminated | `ps`, `tasks` | `[ ]` |
 | 3 | Scheduler preemptive | Round Robin xv6 (timer interrupt memanggil `yield`, `swtch` memindah konteks); counter pergantian per proses | `ps` (kolom SWITCH), `tasks` | `[ ]` |
-| 4 | Sinkronisasi | Mutex kernel (`sleep`/`wakeup`) dan counter bersama; bandingkan tanpa dan dengan mutex | `race nosync`, `race sync` | `[ ]` |
-| 5 | Deadlock | Dua proses, dua mutex, urutan berlawanan; lalu versi pencegahan (urutan sama) | `deadlock demo`, `deadlock fix` | `[ ]` |
+| 4 | Sinkronisasi | Mutex kernel (`sleep`/`wakeup`) dan counter bersama; bandingkan tanpa dan dengan mutex | `race nosync`, `race sync` | `[~]` kode ditambahkan; uji runtime pending |
+| 5 | Deadlock | Dua proses, dua mutex, urutan berlawanan; lalu versi pencegahan (urutan sama) | `deadlock demo`, `deadlock fix` | `[~]` kode ditambahkan; uji runtime pending |
 | 6 | Alokator memori | `kalloc`/`kfree` xv6 dengan statistik total/terpakai/tersedia dan uji Out of Memory | `meminfo`, `memtest`, `memtest oom` | `[ ]` |
 | 7 | VFS (CRUD) | Filesystem xv6 (berbasis disk image); demo Create, Read, Update, Delete berkas teks | `fsdemo`, `cat`, `echo`, `rm`, `ls` | `[ ]` |
 | 8 | Proteksi | Pemisahan user mode dan kernel mode; akses ke memori kernel diblokir | `prot` | `[ ]` |
@@ -179,3 +179,27 @@ Catat setiap bagian yang dibantu AI (berkas, fungsi, tujuan) saat mengerjakannya
 
 xv6 © 2006-2018 Frans Kaashoek, Robert Morris, Russ Cox, MIT (lisensi MIT, lihat `LICENSE`).
 Tambahan kelompok dilisensikan sama kecuali ditentukan lain.
+
+## Sinkronisasi dan deadlock
+
+Fitur ini menambahkan empat syscall: `mutex_lock(id)` (24), `mutex_unlock(id)`
+(25), `counter_get()` (26), dan `counter_set(value)` (27). Tersedia delapan
+mutex yang menidurkan proses yang menunggu melalui `sleep`/`wakeup`; hanya pemilik
+mutex yang dapat melepasnya. Mutex yang masih dipegang proses dilepas saat proses
+keluar agar proses lain tidak tertahan selamanya.
+
+`race nosync` memperlihatkan lost update pada counter bersama, sedangkan
+`race sync` melindungi bagian kritis dengan mutex 0. `deadlock demo` membentuk
+circular wait dengan dua mutex lalu menghentikan proses demo; `deadlock fix`
+mengambil kedua mutex dalam urutan yang sama untuk mencegah circular wait.
+
+Jalankan di QEMU dengan satu CPU untuk memudahkan pengamatan:
+
+```bash
+make qemu-nox CPUS=1
+# dari shell SOS:
+race nosync
+race sync
+deadlock demo
+deadlock fix
+```

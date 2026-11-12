@@ -386,3 +386,20 @@ Tahap 1 sengaja dikerjakan lebih dulu agar anggota lain tidak berebut mengedit
   `mutex_lock` mengecek `killed`.
 - **OOM memakan waktu:** mengisi hingga `PHYSTOP`; jalankan setelah demo lain.
 - **QEMU di WSL tanpa jendela:** gunakan `make qemu-nox`.
+
+## Catatan implementasi bagian C: mutex, race condition, dan deadlock
+
+- `kernel/umutex.c`: delapan mutex yang tidur saat ditunggu, melacak PID pemilik,
+  melepas mutex yang tertinggal saat proses keluar, dan menyediakan counter bersama
+  untuk demo race.
+- `include/syscall.h`, `include/defs.h`, `kernel/main.c`, `kernel/proc.c`,
+  `kernel/syscall.c`, `kernel/sysproc.c`, `user/usys.S`: inisialisasi, cleanup,
+  dan syscall mutex/counter. Nomor 22 (`shutdown`) tetap dipertahankan; fitur baru
+  memakai nomor 24-27.
+- `user/race.c`: membandingkan pembaruan counter tanpa mutex dan dengan mutex.
+- `user/deadlock.c`: membentuk circular wait yang dibersihkan setelah demo, serta
+  menunjukkan pencegahan deadlock dengan urutan penguncian konsisten.
+- `Makefile`: menambahkan object kernel dan dua program user ke image filesystem.
+
+Build dan uji runtime masih perlu dijalankan di lingkungan yang memiliki toolchain
+xv6 x86 dan QEMU.
