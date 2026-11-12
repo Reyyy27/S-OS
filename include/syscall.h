@@ -22,4 +22,8 @@
 #define SYS_close  21
 #define SYS_shutdown 22
 #define SYS_psinfo   23   // [S-OS | B] tabel proses
+#define SYS_mutex_lock   24
+#define SYS_mutex_unlock 25
+#define SYS_counter_get  26
+#define SYS_counter_set  27
 #define SYS_trace    28   // [S-OS | B] log context switch

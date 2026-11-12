@@ -28,6 +28,10 @@ int uptime(void);
 int shutdown(void);
 int psinfo(struct pinfo*, int);
 int trace(int, struct tevent*, int);
+int mutex_lock(int id);
+int mutex_unlock(int id);
+int counter_get(void);
+int counter_set(int value);
 
 // ulib.c
 int stat(const char*, struct stat*);

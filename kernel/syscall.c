@@ -105,6 +105,10 @@ extern int sys_write(void);
 extern int sys_uptime(void);
 extern int sys_shutdown(void);
 extern int sys_psinfo(void);
+extern int sys_mutex_lock(void);
+extern int sys_mutex_unlock(void);
+extern int sys_counter_get(void);
+extern int sys_counter_set(void);
 extern int sys_trace(void);
 
 static int (*syscalls[])(void) = {
@@ -131,6 +135,10 @@ static int (*syscalls[])(void) = {
 [SYS_close]   sys_close,
 [SYS_shutdown] sys_shutdown,
 [SYS_psinfo]   sys_psinfo,
+[SYS_mutex_lock]   sys_mutex_lock,
+[SYS_mutex_unlock] sys_mutex_unlock,
+[SYS_counter_get]  sys_counter_get,
+[SYS_counter_set]  sys_counter_set,
 [SYS_trace]    sys_trace,
 };
 

@@ -22,7 +22,11 @@ void            bwrite(struct buf*);
 void            consoleinit(void);
 void            cprintf(char*, ...);
 void            consoleintr(int(*)(void));
-void            panic(char*) __attribute__((noreturn));
+#ifdef _MSC_VER
+void            panic(char *message) __declspec(noreturn);
+#else
+void            panic(char *message) __attribute__((noreturn));
+#endif
 
 // exec.c
 int             exec(char*, char**);
@@ -125,6 +129,11 @@ void            yield(void);
 int             procinfo(struct pinfo*, int);   // [S-OS]
 int             tracectl(int);                  // [S-OS]
 int             traceread(struct tevent*, int); // [S-OS]
+int             umutex_lock(int);
+int             umutex_unlock(int);
+void            umutex_proc_exit(int);
+int             counter_get(void);
+void            counter_set(int);
 
 // swtch.S
 void            swtch(struct context**, struct context*);
@@ -190,6 +199,8 @@ void            switchuvm(struct proc*);
 void            switchkvm(void);
 int             copyout(pde_t*, uint, void*, uint);
 void            clearpteu(pde_t *pgdir, char *uva);
+
+void            umutex_init(void);
 
 // number of elements in fixed-size array
 #define NELEM(x) (sizeof(x)/sizeof((x)[0]))

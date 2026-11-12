@@ -98,6 +98,43 @@ sys_shutdown(void)
   return 0;
 }
 
+int
+sys_mutex_lock(void)
+{
+  int id;
+
+  if(argint(0, &id) < 0)
+    return -1;
+  return umutex_lock(id);
+}
+
+int
+sys_mutex_unlock(void)
+{
+  int id;
+
+  if(argint(0, &id) < 0)
+    return -1;
+  return umutex_unlock(id);
+}
+
+int
+sys_counter_get(void)
+{
+  return counter_get();
+}
+
+int
+sys_counter_set(void)
+{
+  int value;
+
+  if(argint(0, &value) < 0)
+    return -1;
+  counter_set(value);
+  return 0;
+}
+
 // [S-OS | Anggota B]
 // int psinfo(struct pinfo *buf, int max)
 int

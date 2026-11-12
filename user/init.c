@@ -10,7 +10,9 @@ show_help(void)
 {
   printf(1, "\nSOS commands available in the shell:\n");
   printf(1, "  cat echo grep kill ln ls mkdir rm\n");
+  printf(1, "  ps race schedlog tasks deadlock\n");
   printf(1, "  stressfs usertests wc zombie\n");
+  printf(1, "  Usage: race nosync|sync; deadlock demo|fix; schedlog [all]\n");
   printf(1, "  Use cd <directory> to change directories.\n\n");
 }
 
