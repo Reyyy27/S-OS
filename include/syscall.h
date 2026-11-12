@@ -21,3 +21,5 @@
 #define SYS_mkdir  20
 #define SYS_close  21
 #define SYS_shutdown 22
+#define SYS_psinfo   23   // [S-OS | B] tabel proses
+#define SYS_trace    28   // [S-OS | B] log context switch

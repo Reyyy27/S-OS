@@ -6,6 +6,7 @@
 #include "x86.h"
 #include "proc.h"
 #include "spinlock.h"
+#include "pinfo.h"
 
 struct {
   struct spinlock lock;
@@ -13,6 +14,46 @@ struct {
 } ptable;
 
 static struct proc *initproc;
+
+// ---------------------------------------------------------------------------
+// [S-OS | Anggota B] Log context switch.
+// Kejadian dicatat ke buffer di memori (bukan dicetak langsung) supaya
+// scheduler tidak memanggil cprintf sambil memegang ptable.lock
+// (cprintf mengambil cons.lock; consoleintr mengambil cons.lock lalu
+// ptable.lock -> urutan terbalik bisa menyebabkan deadlock antar-CPU).
+// Buffer dibaca program user lewat syscall trace(TRACE_READ, ...).
+// Semua akses ke buffer ini dilakukan sambil memegang ptable.lock.
+// ---------------------------------------------------------------------------
+#define TRACEMAX 256
+extern uint ticks;
+static struct tevent tlog[TRACEMAX];
+static int tcount;     // jumlah kejadian yang sudah tercatat
+static int tracing;    // 1 = sedang merekam
+
+// Proses terakhir yang berjalan di tiap CPU dan alasannya melepas CPU.
+static struct {
+  int  pid;
+  int  why;
+  char name[16];
+} lastrun[NCPU];
+
+// Siapkan satu entri log baru. Panggil dengan ptable.lock dipegang.
+// Mengembalikan 0 jika tidak merekam atau buffer penuh.
+static struct tevent*
+newevent(int type)
+{
+  struct tevent *e;
+
+  if(!tracing || tcount >= TRACEMAX)
+    return 0;
+  e = &tlog[tcount++];
+  e->tick = ticks;
+  e->cpu = cpuid();
+  e->type = type;
+  e->from = e->to = e->why = 0;
+  e->fname[0] = e->tname[0] = 0;
+  return e;
+}
 
 int nextpid = 1;
 extern void forkret(void);
@@ -88,6 +129,9 @@ allocproc(void)
 found:
   p->state = EMBRYO;
   p->pid = nextpid++;
+  p->switches = 0;   // [S-OS]
+  p->preempts = 0;   // [S-OS]
+  p->slice = 0;      // [S-OS]
 
   release(&ptable.lock);
 
@@ -216,6 +260,17 @@ fork(void)
 
   np->state = RUNNABLE;
 
+  // [S-OS] catat transisi New (EMBRYO) -> Ready (RUNNABLE)
+  {
+    struct tevent *e = newevent(EV_FORK);
+    if(e){
+      e->from = curproc->pid;
+      e->to = np->pid;
+      safestrcpy(e->fname, curproc->name, sizeof(e->fname));
+      safestrcpy(e->tname, np->name, sizeof(e->tname));
+    }
+  }
+
   release(&ptable.lock);
 
   return pid;
@@ -324,6 +379,7 @@ scheduler(void)
 {
   struct proc *p;
   struct cpu *c = mycpu();
+  int cid = c - cpus;
   c->proc = 0;
   
   for(;;){
@@ -336,18 +392,51 @@ scheduler(void)
       if(p->state != RUNNABLE)
         continue;
 
+      // [S-OS] Catat context switch: proses terakhir di CPU ini -> p.
+      {
+        struct tevent *e = newevent(EV_SWITCH);
+        if(e){
+          e->from = lastrun[cid].pid;
+          e->to = p->pid;
+          e->why = lastrun[cid].why;
+          if(lastrun[cid].pid == 0)
+            safestrcpy(e->fname, "(idle)", sizeof(e->fname));
+          else
+            safestrcpy(e->fname, lastrun[cid].name, sizeof(e->fname));
+          safestrcpy(e->tname, p->name, sizeof(e->tname));
+        }
+      }
+
       // Switch to chosen process.  It is the process's job
       // to release ptable.lock and then reacquire it
       // before jumping back to us.
       c->proc = p;
       switchuvm(p);
       p->state = RUNNING;
+      p->switches++;               // [S-OS] RUNNABLE -> RUNNING
+      p->slice = 0;                // [S-OS] jatah quantum baru untuk proses ini
 
       swtch(&(c->scheduler), p->context);
       switchkvm();
 
       // Process is done running for now.
       // It should have changed its p->state before coming back.
+      // [S-OS] Dari status yang ditinggalkan proses, kita tahu alasannya:
+      //   RUNNABLE : dipaksa lepas oleh timer (satu-satunya pemanggil
+      //              yield() adalah trap() pada interrupt timer)
+      //   SLEEPING : memblokir diri lewat sleep()
+      //   ZOMBIE   : memanggil exit()
+      lastrun[cid].pid = p->pid;
+      safestrcpy(lastrun[cid].name, p->name, sizeof(lastrun[cid].name));
+      if(p->state == RUNNABLE)
+        lastrun[cid].why = WHY_TIMER;
+      else if(p->state == SLEEPING)
+        lastrun[cid].why = WHY_SLEEP;
+      else if(p->state == ZOMBIE)
+        lastrun[cid].why = WHY_EXIT;
+      else
+        lastrun[cid].why = WHY_NONE;
+
       c->proc = 0;
     }
     release(&ptable.lock);
@@ -531,4 +620,73 @@ procdump(void)
     }
     cprintf("\n");
   }
+}
+
+// ---------------------------------------------------------------------------
+// [S-OS | Anggota B] Antarmuka untuk program user (ps, tasks, schedlog).
+// ---------------------------------------------------------------------------
+
+// Salin ringkasan semua proses (selain UNUSED) ke out[0..max-1].
+// Mengembalikan jumlah proses yang disalin.
+// Status xv6 dipetakan ke status PDF (lihat include/pinfo.h).
+int
+procinfo(struct pinfo *out, int max)
+{
+  struct proc *p;
+  int n = 0;
+
+  acquire(&ptable.lock);
+  for(p = ptable.proc; p < &ptable.proc[NPROC]; p++){
+    if(p->state == UNUSED)
+      continue;
+    if(n >= max)
+      break;
+    out[n].pid = p->pid;
+    out[n].ppid = p->parent ? p->parent->pid : 0;
+    safestrcpy(out[n].name, p->name, sizeof(out[n].name));
+    switch(p->state){
+    case EMBRYO:   out[n].state = PS_NEW;        break;
+    case RUNNABLE: out[n].state = PS_READY;      break;
+    case RUNNING:  out[n].state = PS_RUNNING;    break;
+    case SLEEPING: out[n].state = PS_WAITING;    break;
+    case ZOMBIE:   out[n].state = PS_TERMINATED; break;
+    default:       out[n].state = PS_NEW;        break;
+    }
+    out[n].switches = p->switches;
+    out[n].preempts = p->preempts;
+    n++;
+  }
+  release(&ptable.lock);
+  return n;
+}
+
+// Hidupkan atau matikan perekaman log context switch.
+// TRACE_ON mengosongkan log lebih dulu.
+int
+tracectl(int cmd)
+{
+  if(cmd != TRACE_ON && cmd != TRACE_OFF)
+    return -1;
+  acquire(&ptable.lock);
+  if(cmd == TRACE_ON){
+    tcount = 0;
+    tracing = 1;
+  } else {
+    tracing = 0;
+  }
+  release(&ptable.lock);
+  return 0;
+}
+
+// Salin sampai max kejadian dari awal log. Mengembalikan jumlah yang disalin.
+int
+traceread(struct tevent *out, int max)
+{
+  int n;
+
+  acquire(&ptable.lock);
+  n = tcount < max ? tcount : max;
+  memmove(out, tlog, n * sizeof(struct tevent));
+  release(&ptable.lock);
+  return n;
 }

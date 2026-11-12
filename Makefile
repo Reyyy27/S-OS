@@ -187,9 +187,12 @@ UPROGS=\
 	_ln\
 	_ls\
 	_mkdir\
+	_ps\
 	_rm\
+	_schedlog\
 	_sh\
 	_stressfs\
+	_tasks\
 	_usertests\
 	_wc\
 	_zombie\

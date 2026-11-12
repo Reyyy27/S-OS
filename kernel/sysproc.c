@@ -6,6 +6,7 @@
 #include "memlayout.h"
 #include "mmu.h"
 #include "proc.h"
+#include "pinfo.h"
 
 int
 sys_fork(void)
@@ -95,4 +96,40 @@ sys_shutdown(void)
 {
   outb(0xf4, 0x10);
   return 0;
+}
+
+// [S-OS | Anggota B]
+// int psinfo(struct pinfo *buf, int max)
+int
+sys_psinfo(void)
+{
+  char *buf;
+  int max;
+
+  if(argint(1, &max) < 0 || max < 0)
+    return -1;
+  if(argptr(0, &buf, max * sizeof(struct pinfo)) < 0)
+    return -1;
+  return procinfo((struct pinfo*)buf, max);
+}
+
+// int trace(int cmd, struct tevent *buf, int max)
+//   cmd = TRACE_ON / TRACE_OFF : buf dan max diabaikan
+//   cmd = TRACE_READ           : salin log ke buf
+int
+sys_trace(void)
+{
+  int cmd, max;
+  char *buf;
+
+  if(argint(0, &cmd) < 0)
+    return -1;
+  if(cmd == TRACE_READ){
+    if(argint(2, &max) < 0 || max < 0)
+      return -1;
+    if(argptr(1, &buf, max * sizeof(struct tevent)) < 0)
+      return -1;
+    return traceread((struct tevent*)buf, max);
+  }
+  return tracectl(cmd);
 }
