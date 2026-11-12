@@ -1,5 +1,7 @@
 struct stat;
 struct rtcdate;
+struct pinfo;
+struct tevent;
 
 // system calls
 int fork(void);
@@ -24,6 +26,8 @@ char* sbrk(int);
 int sleep(int);
 int uptime(void);
 int shutdown(void);
+int psinfo(struct pinfo*, int);
+int trace(int, struct tevent*, int);
 
 // ulib.c
 int stat(const char*, struct stat*);
