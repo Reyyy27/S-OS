@@ -49,6 +49,9 @@ struct proc {
   struct file *ofile[NOFILE];  // Open files
   struct inode *cwd;           // Current directory
   char name[16];               // Process name (debugging)
+  uint switches;               // [S-OS] berapa kali dijadwalkan (dapat CPU)
+  uint preempts;               // [S-OS] berapa kali dipaksa lepas CPU oleh timer
+  uint slice;                  // [S-OS] tick yang sudah terpakai di jatah (quantum) saat ini
 };
 
 // Process memory is laid out contiguously, low addresses first:
@@ -56,3 +59,15 @@ struct proc {
 //   original data and bss
 //   fixed-size stack
 //   expandable heap
+
+// ---------------------------------------------------------------------------
+// [S-OS | Anggota B] Round Robin: TIME QUANTUM
+// Jumlah timer tick yang boleh dipakai satu proses sebelum dipaksa melepas CPU.
+// Satu tick = 10 ms (timer LAPIC, ~100 Hz di QEMU), jadi quantum = QUANTUM x 10 ms.
+// UBAH ANGKA INI untuk mengganti quantum, lalu: make clean && make
+//   QUANTUM 1  -> pergantian tiap tick (default xv6)
+//   QUANTUM 5  -> tiap 5 tick (50 ms),  QUANTUM 10 -> tiap 100 ms
+// ---------------------------------------------------------------------------
+#ifndef QUANTUM
+#define QUANTUM 1
+#endif

@@ -16,7 +16,6 @@ OBJS = \
 	pipe.o\
 	proc.o\
 	sleeplock.o\
-	umutex.o\
 	spinlock.o\
 	string.o\
 	swtch.o\
@@ -82,7 +81,7 @@ AS = $(TOOLPREFIX)gas
 LD = $(TOOLPREFIX)ld
 OBJCOPY = $(TOOLPREFIX)objcopy
 OBJDUMP = $(TOOLPREFIX)objdump
-CFLAGS = -fno-pic -static -fno-builtin -fno-strict-aliasing -O2 -Wall -MD -ggdb -m32 -Werror -Wno-error=array-bounds -Wno-error=infinite-recursion -fno-omit-frame-pointer
+CFLAGS = -fno-pic -static -fno-builtin -fno-strict-aliasing -O2 -Wall -MD -ggdb -m32 -Werror -Wno-error=array-bounds -fno-omit-frame-pointer
 CFLAGS += $(shell $(CC) -fno-stack-protector -E -x c /dev/null >/dev/null 2>&1 && echo -fno-stack-protector)
 CFLAGS += -Iinclude
 ASFLAGS = -m32 -gdwarf-2 -Wa,-divide -Iinclude
@@ -188,11 +187,12 @@ UPROGS=\
 	_ln\
 	_ls\
 	_mkdir\
+	_ps\
 	_rm\
-	_race\
-	_deadlock\
+	_schedlog\
 	_sh\
 	_stressfs\
+	_tasks\
 	_usertests\
 	_wc\
 	_zombie\

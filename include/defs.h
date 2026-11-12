@@ -3,6 +3,8 @@ struct context;
 struct file;
 struct inode;
 struct pipe;
+struct pinfo;
+struct tevent;
 struct proc;
 struct rtcdate;
 struct spinlock;
@@ -120,6 +122,9 @@ void            userinit(void);
 int             wait(void);
 void            wakeup(void*);
 void            yield(void);
+int             procinfo(struct pinfo*, int);   // [S-OS]
+int             tracectl(int);                  // [S-OS]
+int             traceread(struct tevent*, int); // [S-OS]
 
 // swtch.S
 void            swtch(struct context**, struct context*);
@@ -188,11 +193,3 @@ void            clearpteu(pde_t *pgdir, char *uva);
 
 // number of elements in fixed-size array
 #define NELEM(x) (sizeof(x)/sizeof((x)[0]))
-
-// umutex.c
-void            umutex_init(void);
-int             umutex_lock(int);
-int             umutex_unlock(int);
-void            umutex_proc_exit(int);
-int             counter_get(void);
-void            counter_set(int);

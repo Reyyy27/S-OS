@@ -6,6 +6,7 @@
 #include "memlayout.h"
 #include "mmu.h"
 #include "proc.h"
+#include "pinfo.h"
 
 int
 sys_fork(void)
@@ -97,39 +98,38 @@ sys_shutdown(void)
   return 0;
 }
 
+// [S-OS | Anggota B]
+// int psinfo(struct pinfo *buf, int max)
 int
-sys_mutex_lock(void)
+sys_psinfo(void)
 {
-  int id;
+  char *buf;
+  int max;
 
-  if(argint(0, &id) < 0)
+  if(argint(1, &max) < 0 || max < 0)
     return -1;
-  return umutex_lock(id);
+  if(argptr(0, &buf, max * sizeof(struct pinfo)) < 0)
+    return -1;
+  return procinfo((struct pinfo*)buf, max);
 }
 
+// int trace(int cmd, struct tevent *buf, int max)
+//   cmd = TRACE_ON / TRACE_OFF : buf dan max diabaikan
+//   cmd = TRACE_READ           : salin log ke buf
 int
-sys_mutex_unlock(void)
+sys_trace(void)
 {
-  int id;
+  int cmd, max;
+  char *buf;
 
-  if(argint(0, &id) < 0)
+  if(argint(0, &cmd) < 0)
     return -1;
-  return umutex_unlock(id);
-}
-
-int
-sys_counter_get(void)
-{
-  return counter_get();
-}
-
-int
-sys_counter_set(void)
-{
-  int value;
-
-  if(argint(0, &value) < 0)
-    return -1;
-  counter_set(value);
-  return 0;
+  if(cmd == TRACE_READ){
+    if(argint(2, &max) < 0 || max < 0)
+      return -1;
+    if(argptr(1, &buf, max * sizeof(struct tevent)) < 0)
+      return -1;
+    return traceread((struct tevent*)buf, max);
+  }
+  return tracectl(cmd);
 }

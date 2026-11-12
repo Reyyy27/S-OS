@@ -103,8 +103,15 @@ trap(struct trapframe *tf)
   // Force process to give up CPU on clock tick.
   // If interrupts were on while locks held, would need to check nlock.
   if(myproc() && myproc()->state == RUNNING &&
-     tf->trapno == T_IRQ0+IRQ_TIMER)
-    yield();
+     tf->trapno == T_IRQ0+IRQ_TIMER){
+    // [S-OS] Round Robin: hitung tick yang dipakai proses ini. Jatah (QUANTUM)
+    // habis -> paksa lepas CPU (RUNNING -> READY). Jika belum, lanjut jalan.
+    myproc()->slice++;
+    if(myproc()->slice >= QUANTUM){
+      myproc()->preempts++;
+      yield();
+    }
+  }
 
   // Check if the process has been killed since we yielded
   if(myproc() && myproc()->killed && (tf->cs&3) == DPL_USER)
