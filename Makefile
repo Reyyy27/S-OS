@@ -16,6 +16,7 @@ OBJS = \
 	pipe.o\
 	proc.o\
 	sleeplock.o\
+	umutex.o\
 	spinlock.o\
 	string.o\
 	swtch.o\
@@ -188,6 +189,8 @@ UPROGS=\
 	_ls\
 	_mkdir\
 	_rm\
+	_race\
+	_deadlock\
 	_sh\
 	_stressfs\
 	_usertests\

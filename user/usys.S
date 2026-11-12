@@ -30,3 +30,8 @@ SYSCALL(sbrk)
 SYSCALL(sleep)
 SYSCALL(uptime)
 SYSCALL(shutdown)
+
+SYSCALL(mutex_lock)
+SYSCALL(mutex_unlock)
+SYSCALL(counter_get)
+SYSCALL(counter_set)

@@ -96,3 +96,40 @@ sys_shutdown(void)
   outb(0xf4, 0x10);
   return 0;
 }
+
+int
+sys_mutex_lock(void)
+{
+  int id;
+
+  if(argint(0, &id) < 0)
+    return -1;
+  return umutex_lock(id);
+}
+
+int
+sys_mutex_unlock(void)
+{
+  int id;
+
+  if(argint(0, &id) < 0)
+    return -1;
+  return umutex_unlock(id);
+}
+
+int
+sys_counter_get(void)
+{
+  return counter_get();
+}
+
+int
+sys_counter_set(void)
+{
+  int value;
+
+  if(argint(0, &value) < 0)
+    return -1;
+  counter_set(value);
+  return 0;
+}

@@ -38,3 +38,7 @@ void* memset(void*, int, uint);
 void* malloc(uint);
 void free(void*);
 int atoi(const char*);
+int mutex_lock(int id);
+int mutex_unlock(int id);
+int counter_get(void);
+int counter_set(int value);
