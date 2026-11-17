@@ -1,0 +1,181 @@
+#include "mart.h"
+
+#define VGA_WIDTH 80
+#define VGA_HEIGHT 25
+static uint16_t* const VGA_BUFFER = (uint16_t*)0xB8000;
+
+static size_t term_row = 0;
+static size_t term_col = 0;
+static uint8_t term_color = 0x0F; // White on Black
+
+static inline uint16_t vga_entry(unsigned char uc, uint8_t color) {
+    return (uint16_t)uc | (uint16_t)color << 8;
+}
+
+void term_set_color(uint8_t fg, uint8_t bg) {
+    term_color = fg | (bg << 4);
+}
+
+void term_clear(void) {
+    for (size_t y = 0; y < VGA_HEIGHT; y++) {
+        for (size_t x = 0; x < VGA_WIDTH; x++) {
+            VGA_BUFFER[y * VGA_WIDTH + x] = vga_entry(' ', term_color);
+        }
+    }
+    term_row = 0;
+    term_col = 0;
+}
+
+void term_init(void) {
+    term_set_color(15, 0);
+    term_clear();
+}
+
+static void term_scroll(void) {
+    for (size_t y = 1; y < VGA_HEIGHT; y++) {
+        for (size_t x = 0; x < VGA_WIDTH; x++) {
+            VGA_BUFFER[(y - 1) * VGA_WIDTH + x] = VGA_BUFFER[y * VGA_WIDTH + x];
+        }
+    }
+    for (size_t x = 0; x < VGA_WIDTH; x++) {
+        VGA_BUFFER[(VGA_HEIGHT - 1) * VGA_WIDTH + x] = vga_entry(' ', term_color);
+    }
+    term_row = VGA_HEIGHT - 1;
+}
+
+void term_putchar(char c) {
+    if (c == '\n') {
+        term_col = 0;
+        term_row++;
+        if (term_row >= VGA_HEIGHT) term_scroll();
+        return;
+    }
+    if (c == '\b') {
+        if (term_col > 0) {
+            term_col--;
+            VGA_BUFFER[term_row * VGA_WIDTH + term_col] = vga_entry(' ', term_color);
+        }
+        return;
+    }
+    VGA_BUFFER[term_row * VGA_WIDTH + term_col] = vga_entry(c, term_color);
+    term_col++;
+    if (term_col >= VGA_WIDTH) {
+        term_col = 0;
+        term_row++;
+        if (term_row >= VGA_HEIGHT) term_scroll();
+    }
+}
+
+void kprint(const char* str) {
+    for (size_t i = 0; str[i] != '\0'; i++) {
+        term_putchar(str[i]);
+    }
+}
+
+void kprint_int(int num) {
+    if (num == 0) {
+        term_putchar('0');
+        return;
+    }
+    if (num < 0) {
+        term_putchar('-');
+        num = -num;
+    }
+    char buf[16];
+    int i = 0;
+    while (num > 0) {
+        buf[i++] = (num % 10) + '0';
+        num /= 10;
+    }
+    while (--i >= 0) {
+        term_putchar(buf[i]);
+    }
+}
+
+// PS/2 Keyboard Scancode Set 1 -> ASCII
+static const char scancode_ascii[128] = {
+    0,  27, '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-', '=', '\b',
+    '\t', 'q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p', '[', ']', '\n',
+    0, 'a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l', ';', '\'', '`',
+    0, '\\', 'z', 'x', 'c', 'v', 'b', 'n', 'm', ',', '.', '/', 0,
+    '*', 0, ' ', 0
+};
+
+char keyboard_getchar(void) {
+    while (1) {
+        if (inb(0x64) & 1) {
+            uint8_t sc = inb(0x60);
+            if (!(sc & 0x80) && sc < 128) {
+                char c = scancode_ascii[sc];
+                if (c != 0) return c;
+            }
+        }
+        asm volatile("hlt"); // Hemat CPU sambil nunggu interrupt berikutnya
+    }
+}
+
+// String helper implementations
+size_t strlen(const char* str) {
+    size_t len = 0;
+    while (str[len]) len++;
+    return len;
+}
+
+int strcmp(const char* s1, const char* s2) {
+    while (*s1 && (*s1 == *s2)) {
+        s1++;
+        s2++;
+    }
+    return *(const unsigned char*)s1 - *(const unsigned char*)s2;
+}
+
+int strncmp(const char* s1, const char* s2, size_t n) {
+    while (n && *s1 && (*s1 == *s2)) {
+        ++s1;
+        ++s2;
+        --n;
+    }
+    if (n == 0) return 0;
+    return *(unsigned char*)s1 - *(unsigned char*)s2;
+}
+
+char* strcpy(char* dest, const char* src) {
+    char* saved = dest;
+    while (*src) {
+        *dest++ = *src++;
+    }
+    *dest = 0;
+    return saved;
+}
+
+static char to_lower(char c) {
+    if (c >= 'A' && c <= 'Z') return c + 32;
+    return c;
+}
+
+bool str_contains_icase(const char* haystack, const char* needle) {
+    if (!*needle) return true;
+    for (size_t i = 0; haystack[i]; i++) {
+        size_t j = 0;
+        while (needle[j] && haystack[i + j] &&
+               to_lower(haystack[i + j]) == to_lower(needle[j])) {
+            j++;
+        }
+        if (!needle[j]) return true;
+    }
+    return false;
+}
+
+int atoi(const char* str) {
+    int res = 0;
+    int sign = 1;
+    size_t i = 0;
+    if (str[0] == '-') {
+        sign = -1;
+        i++;
+    }
+    for (; str[i] >= '0' && str[i] <= '9'; i++) {
+        res = res * 10 + (str[i] - '0');
+    }
+    return res * sign;
+}
