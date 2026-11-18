@@ -62,8 +62,18 @@ void kfree(void* ptr) {
     }
 }
 
-void cmd_meminfo(void) {
+size_t mm_used_bytes(void) {
     size_t used = 0;
+    BlockHeader* curr = free_list;
+    while (curr != NULL) {
+        if (!curr->is_free) used += curr->size;
+        curr = curr->next;
+    }
+    return used;
+}
+
+void cmd_meminfo(void) {
+    size_t used = mm_used_bytes();
     size_t free_mem = 0;
     int blocks = 0;
 
@@ -71,7 +81,6 @@ void cmd_meminfo(void) {
     while (curr != NULL) {
         blocks++;
         if (curr->is_free) free_mem += curr->size;
-        else used += curr->size;
         curr = curr->next;
     }
 

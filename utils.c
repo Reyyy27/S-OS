@@ -2,9 +2,13 @@
 
 #define VGA_WIDTH 80
 #define VGA_HEIGHT 25
+#define SCROLLBACK_LINES 256
 static uint16_t* const VGA_BUFFER = (uint16_t*)0xB8000;
+static uint16_t terminal_lines[SCROLLBACK_LINES][VGA_WIDTH];
+static size_t term_line = 0;
+static size_t oldest_line = 0;
+static size_t view_offset = 0;
 
-static size_t term_row = 0;
 static size_t term_col = 0;
 static uint8_t term_color = 0x0F; // White on Black
 
@@ -17,13 +21,37 @@ void term_set_color(uint8_t fg, uint8_t bg) {
 }
 
 void term_clear(void) {
-    for (size_t y = 0; y < VGA_HEIGHT; y++) {
-        for (size_t x = 0; x < VGA_WIDTH; x++) {
-            VGA_BUFFER[y * VGA_WIDTH + x] = vga_entry(' ', term_color);
-        }
-    }
-    term_row = 0;
+    uint16_t blank = vga_entry(' ', term_color);
+    for (size_t y = 0; y < SCROLLBACK_LINES; y++)
+        for (size_t x = 0; x < VGA_WIDTH; x++) terminal_lines[y][x] = blank;
+    term_line = 0;
+    oldest_line = 0;
     term_col = 0;
+    view_offset = 0;
+    for (size_t i = 0; i < VGA_WIDTH * VGA_HEIGHT; i++) VGA_BUFFER[i] = blank;
+}
+
+static void redraw_view(void) {
+    size_t live_top = term_line >= VGA_HEIGHT - 1 ? term_line - (VGA_HEIGHT - 1) : 0;
+    size_t top = live_top - view_offset;
+    for (size_t y = 0; y < VGA_HEIGHT; y++) {
+        size_t line = top + y;
+        for (size_t x = 0; x < VGA_WIDTH; x++)
+            VGA_BUFFER[y * VGA_WIDTH + x] = line < oldest_line ? vga_entry(' ', term_color) : terminal_lines[line % SCROLLBACK_LINES][x];
+    }
+}
+
+void term_scroll_view(int lines) {
+    size_t live_top = term_line >= VGA_HEIGHT - 1 ? term_line - (VGA_HEIGHT - 1) : 0;
+    size_t max_offset = live_top - oldest_line;
+    if (lines < 0) {
+        size_t amount = (size_t)(-lines);
+        view_offset = amount > view_offset ? 0 : view_offset - amount;
+    } else {
+        view_offset += (size_t)lines;
+        if (view_offset > max_offset) view_offset = max_offset;
+    }
+    redraw_view();
 }
 
 void term_init(void) {
@@ -31,39 +59,35 @@ void term_init(void) {
     term_clear();
 }
 
-static void term_scroll(void) {
-    for (size_t y = 1; y < VGA_HEIGHT; y++) {
-        for (size_t x = 0; x < VGA_WIDTH; x++) {
-            VGA_BUFFER[(y - 1) * VGA_WIDTH + x] = VGA_BUFFER[y * VGA_WIDTH + x];
-        }
-    }
-    for (size_t x = 0; x < VGA_WIDTH; x++) {
-        VGA_BUFFER[(VGA_HEIGHT - 1) * VGA_WIDTH + x] = vga_entry(' ', term_color);
-    }
-    term_row = VGA_HEIGHT - 1;
+static void advance_line(void) {
+    term_line++;
+    if (term_line >= SCROLLBACK_LINES) oldest_line = term_line - SCROLLBACK_LINES + 1;
+    for (size_t x = 0; x < VGA_WIDTH; x++) terminal_lines[term_line % SCROLLBACK_LINES][x] = vga_entry(' ', term_color);
 }
 
 void term_putchar(char c) {
+    view_offset = 0;
     if (c == '\n') {
         term_col = 0;
-        term_row++;
-        if (term_row >= VGA_HEIGHT) term_scroll();
+        advance_line();
+        redraw_view();
         return;
     }
     if (c == '\b') {
         if (term_col > 0) {
             term_col--;
-            VGA_BUFFER[term_row * VGA_WIDTH + term_col] = vga_entry(' ', term_color);
+            terminal_lines[term_line % SCROLLBACK_LINES][term_col] = vga_entry(' ', term_color);
+            redraw_view();
         }
         return;
     }
-    VGA_BUFFER[term_row * VGA_WIDTH + term_col] = vga_entry(c, term_color);
+    terminal_lines[term_line % SCROLLBACK_LINES][term_col] = vga_entry(c, term_color);
     term_col++;
     if (term_col >= VGA_WIDTH) {
         term_col = 0;
-        term_row++;
-        if (term_row >= VGA_HEIGHT) term_scroll();
+        advance_line();
     }
+    redraw_view();
 }
 
 void kprint(const char* str) {
@@ -101,13 +125,54 @@ static const char scancode_ascii[128] = {
     '*', 0, ' ', 0
 };
 
+static bool keyboard_shift = false;
+static bool keyboard_caps_lock = false;
+
+static char shifted_ascii(uint8_t sc, char normal) {
+    if (sc >= 0x02 && sc <= 0x0D) {
+        static const char shifted_digits[] = "!@#$%^&*()_+";
+        return shifted_digits[sc - 0x02];
+    }
+    switch (sc) {
+        case 0x1A: return '{';
+        case 0x1B: return '}';
+        case 0x27: return ':';
+        case 0x28: return '"';
+        case 0x29: return '~';
+        case 0x2B: return '|';
+        case 0x33: return '<';
+        case 0x34: return '>';
+        case 0x35: return '?';
+        default:
+            if (normal >= 'a' && normal <= 'z') return (char)(normal - 'a' + 'A');
+            return normal;
+    }
+}
+
 char keyboard_getchar(void) {
     while (1) {
         if (inb(0x64) & 1) {
             uint8_t sc = inb(0x60);
+            if (sc == 0xE0) {
+                while (!(inb(0x64) & 1)) asm volatile("hlt");
+                sc = inb(0x60);
+                if (sc == 0x48) return (char)0x80; // Arrow up
+                if (sc == 0x50) return (char)0x81; // Arrow down
+                continue;
+            }
+            if (sc == 0x2A || sc == 0x36) { keyboard_shift = true; continue; }
+            if (sc == 0xAA || sc == 0xB6) { keyboard_shift = false; continue; }
+            if (sc == 0x3A) { keyboard_caps_lock = !keyboard_caps_lock; continue; }
             if (!(sc & 0x80) && sc < 128) {
                 char c = scancode_ascii[sc];
-                if (c != 0) return c;
+                if (c != 0) {
+                    if (c >= 'a' && c <= 'z') {
+                        if (keyboard_shift != keyboard_caps_lock) c = (char)(c - 'a' + 'A');
+                    } else if (keyboard_shift) {
+                        c = shifted_ascii(sc, c);
+                    }
+                    return c;
+                }
             }
         }
         asm volatile("hlt"); // Hemat CPU sambil nunggu interrupt berikutnya
@@ -152,6 +217,8 @@ static char to_lower(char c) {
     if (c >= 'A' && c <= 'Z') return c + 32;
     return c;
 }
+
+char ascii_to_lower(char c) { return to_lower(c); }
 
 bool str_contains_icase(const char* haystack, const char* needle) {
     if (!*needle) return true;

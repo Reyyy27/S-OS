@@ -74,13 +74,17 @@ void cmd_cari_barang(const char* keyword) {
     }
 }
 
-void cmd_tambah_barang(const char* nama, int harga, int stok) {
+bool cmd_tambah_barang(const char* nama, int harga, int stok) {
     // Syarat 8: Proteksi Hak Akses
     if (current_role != ROLE_MANAGER) {
         term_set_color(12, 0);
         kprint("[ACCESS DENIED] Hanya MANAGER yang boleh menambah barang! (Ketik 'login manager')\n");
         term_set_color(15, 0);
-        return;
+        return false;
+    }
+    if (!nama || !nama[0] || strlen(nama) >= sizeof(((Barang*)0)->nama) || harga < 0 || stok < 0) {
+        kprint("[ERROR] Nama, harga, atau stok tidak valid.\n");
+        return false;
     }
 
     // Syarat 6: Alokasi Memori Dinamis dengan kmalloc
@@ -89,11 +93,12 @@ void cmd_tambah_barang(const char* nama, int harga, int stok) {
         term_set_color(12, 0);
         kprint("[ERROR] Out of Memory! Gagal menambah barang baru.\n");
         term_set_color(15, 0);
-        return;
+        return false;
     }
 
     baru->id = next_id++;
-    strcpy(baru->nama, nama);
+    for (size_t i = 0; nama[i]; i++) baru->nama[i] = ascii_to_lower(nama[i]);
+    baru->nama[strlen(nama)] = '\0';
     baru->harga = harga;
     baru->stok = stok;
     baru->next = NULL;
@@ -105,15 +110,39 @@ void cmd_tambah_barang(const char* nama, int harga, int stok) {
         while (curr->next != NULL) curr = curr->next;
         curr->next = baru;
     }
+    return true;
 }
 
-void cmd_hapus_barang(int id) {
+bool cmd_ubah_barang(int id, const char* nama, int harga, int stok) {
+    if (current_role != ROLE_MANAGER) {
+        kprint("[ACCESS DENIED] Hanya MANAGER yang boleh mengubah barang.\n");
+        return false;
+    }
+    if (!nama || !nama[0] || strlen(nama) >= sizeof(((Barang*)0)->nama) || harga < 0 || stok < 0) {
+        kprint("[ERROR] Nama, harga, atau stok tidak valid.\n");
+        return false;
+    }
+    Barang* curr = head_barang;
+    while (curr && curr->id != id) curr = curr->next;
+    if (!curr) {
+        kprint("[INFO] Barang dengan ID tersebut tidak ditemukan.\n");
+        return false;
+    }
+    for (size_t i = 0; nama[i]; i++) curr->nama[i] = ascii_to_lower(nama[i]);
+    curr->nama[strlen(nama)] = '\0';
+    curr->harga = harga;
+    curr->stok = stok;
+    kprint("[SUKSES] Data barang ID "); kprint_int(id); kprint(" berhasil diperbarui.\n");
+    return true;
+}
+
+bool cmd_hapus_barang(int id) {
     // Syarat 8: Proteksi Hak Akses
     if (current_role != ROLE_MANAGER) {
         term_set_color(12, 0);
         kprint("[ACCESS DENIED] Hanya MANAGER yang boleh menghapus barang!\n");
         term_set_color(15, 0);
-        return;
+        return false;
     }
 
     Barang* curr = head_barang;
@@ -128,15 +157,20 @@ void cmd_hapus_barang(int id) {
             term_set_color(10, 0);
             kprint("[SUKSES] Barang ID "); kprint_int(id); kprint(" dihapus & memori dibebaskan (kfree).\n");
             term_set_color(15, 0);
-            return;
+            return true;
         }
         prev = curr;
         curr = curr->next;
     }
     kprint("[INFO] Barang dengan ID tersebut tidak ditemukan.\n");
+    return false;
 }
 
 void cmd_beli_barang(int id, int qty) {
+    if (id <= 0 || qty <= 0) {
+        kprint("[KASIR] ID dan jumlah harus lebih besar dari nol.\n");
+        return;
+    }
     Barang* curr = head_barang;
     while (curr != NULL) {
         if (curr->id == id) {
@@ -144,14 +178,19 @@ void cmd_beli_barang(int id, int qty) {
                 kprint("[KASIR] Stok tidak mencukupi!\n");
                 return;
             }
+            int stok_awal = curr->stok;
             curr->stok -= qty;
             int total = curr->harga * qty;
             kprint("[STRUK] Terjual: "); kprint(curr->nama);
             kprint(" x"); kprint_int(qty);
             kprint(" = Rp "); kprint_int(total); kprint("\n");
+            kprint("[STOK] "); kprint_int(stok_awal); kprint(" -> "); kprint_int(curr->stok); kprint("\n");
 
             // Syarat 7: Update file struk.txt di VFS RAMDisk otomatis
-            vfs_update("struk.txt", curr->nama);
+            if (vfs_update("struk.txt", curr->nama))
+                kprint("[VFS] struk.txt diperbarui. Gunakan 'vfs_read struk.txt' untuk melihatnya.\n");
+            else
+                kprint("[VFS] Gagal memperbarui struk.txt. Buat kembali dengan vfs_create.\n");
             return;
         }
         curr = curr->next;

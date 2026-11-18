@@ -13,6 +13,13 @@ typedef struct {
 
 static RamFile ramdisk[MAX_FILES];
 
+static bool copy_bounded(char* dest, size_t capacity, const char* src) {
+    size_t i = 0;
+    while (src[i] && i + 1 < capacity) { dest[i] = src[i]; i++; }
+    dest[i] = '\0';
+    return src[i] == '\0';
+}
+
 void vfs_init(void) {
     for (int i = 0; i < MAX_FILES; i++) {
         ramdisk[i].is_used = false;
@@ -25,6 +32,7 @@ void vfs_init(void) {
 }
 
 static int find_file(const char* filename) {
+    if (!filename || !filename[0]) return -1;
     for (int i = 0; i < MAX_FILES; i++) {
         if (ramdisk[i].is_used && strcmp(ramdisk[i].filename, filename) == 0) {
             return i;
@@ -34,12 +42,13 @@ static int find_file(const char* filename) {
 }
 
 bool vfs_create(const char* filename, const char* content) {
+    if (!filename || !content || !filename[0] || strlen(filename) >= MAX_FILENAME || strlen(content) >= MAX_FILE_SIZE) return false;
     if (find_file(filename) != -1) return false; // Sudah ada
     for (int i = 0; i < MAX_FILES; i++) {
         if (!ramdisk[i].is_used) {
             ramdisk[i].is_used = true;
-            strcpy(ramdisk[i].filename, filename);
-            strcpy(ramdisk[i].content, content);
+            copy_bounded(ramdisk[i].filename, MAX_FILENAME, filename);
+            copy_bounded(ramdisk[i].content, MAX_FILE_SIZE, content);
             return true;
         }
     }
@@ -53,10 +62,10 @@ const char* vfs_read(const char* filename) {
 }
 
 bool vfs_update(const char* filename, const char* new_content) {
+    if (!filename || !new_content || strlen(new_content) >= MAX_FILE_SIZE) return false;
     int idx = find_file(filename);
     if (idx == -1) return false;
-    strcpy(ramdisk[idx].content, new_content);
-    return true;
+    return copy_bounded(ramdisk[idx].content, MAX_FILE_SIZE, new_content);
 }
 
 bool vfs_delete(const char* filename) {
@@ -82,4 +91,17 @@ void vfs_list(void) {
         }
     }
     if (count == 0) kprint(" (RAMDisk kosong)\n");
+}
+
+void vfs_usage(size_t* file_count, size_t* stored_bytes) {
+    size_t files = 0;
+    size_t bytes = 0;
+    for (int i = 0; i < MAX_FILES; i++) {
+        if (ramdisk[i].is_used) {
+            files++;
+            bytes += strlen(ramdisk[i].filename) + strlen(ramdisk[i].content);
+        }
+    }
+    if (file_count) *file_count = files;
+    if (stored_bytes) *stored_bytes = bytes;
 }

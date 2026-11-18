@@ -21,10 +21,12 @@ static inline uint8_t inb(uint16_t port) {
 void term_init(void);
 void term_clear(void);
 void term_set_color(uint8_t fg, uint8_t bg);
+void term_scroll_view(int lines);
 void kprint(const char* str);
 void kprint_int(int num);
 void kprint_hex(uint32_t num);
 char keyboard_getchar(void);
+char ascii_to_lower(char c);
 
 // String utilities (freestanding)
 size_t strlen(const char* str);
@@ -41,6 +43,7 @@ void mm_init(void);
 void* kmalloc(size_t size);
 void kfree(void* ptr);
 void cmd_meminfo(void);
+size_t mm_used_bytes(void);
 void cmd_test_oom(void);
 
 // ==========================================
@@ -52,6 +55,7 @@ const char* vfs_read(const char* filename);
 bool vfs_update(const char* filename, const char* new_content);
 bool vfs_delete(const char* filename);
 void vfs_list(void);
+void vfs_usage(size_t* file_count, size_t* stored_bytes);
 
 // ==========================================
 // 4. THREAD, SCHEDULER & SINKRONISASI (Syarat 2, 3, 4, 5)
@@ -116,8 +120,9 @@ void mart_init(void);
 void cmd_login(const char* role_str);
 void cmd_list_barang(void);
 void cmd_cari_barang(const char* keyword);
-void cmd_tambah_barang(const char* nama, int harga, int stok);
-void cmd_hapus_barang(int id);
+bool cmd_tambah_barang(const char* nama, int harga, int stok);
+bool cmd_ubah_barang(int id, const char* nama, int harga, int stok);
+bool cmd_hapus_barang(int id);
 void cmd_beli_barang(int id, int qty);
 
 #endif

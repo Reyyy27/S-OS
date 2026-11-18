@@ -2,11 +2,11 @@
 
 static void print_banner(void) {
     term_set_color(14, 0); // Kuning cerah
-    kprint("  __  __            _    ___  ____  \n");
-    kprint(" |  \/  | __ _ _ __| |_ / _ \/ ___| \n");
-    kprint(" | |\/| |/ _` | '__| __| | | \___ \ \n");
-    kprint(" | |  | | (_| | |  | |_| |_| |___) |\n");
-    kprint(" |_|  |_|\__,_|_|   \__|\___/|____/ v1.0\n");
+    kprint("  ____   ___  ____  \n");
+    kprint(" / ___| / _ \\ / ___| \n");
+    kprint(" \\___ \\| | | \\___ \\ \n");
+    kprint("  ___) | |_| |___) |\n");
+    kprint(" |____/ \\___/|____/ v1.0\n");
     term_set_color(11, 0);
     kprint(" Sistem Operasi Kasir & Inventaris Minimarket\n");
     term_set_color(15, 0);
@@ -14,22 +14,22 @@ static void print_banner(void) {
 }
 
 static void print_help(void) {
-    kprint("=== DAFTAR PERINTAH MARTOS ===\n");
+    kprint("=== MENU SOS (ketik nomor untuk memilih) ===\n");
     kprint("1. katalog                   : Tampilkan semua barang\n");
     kprint("2. cari <kata_kunci>         : Cari barang (misal: cari indomie)\n");
     kprint("3. beli <id> <jumlah>        : Transaksi kasir & simpan ke VFS\n");
     kprint("4. login <kasir|manager>     : Ganti hak akses pengguna (Syarat 8)\n");
     kprint("5. tambah <nama> <hrg> <stk> : Tambah barang - Manager only (Syarat 6 & 8)\n");
     kprint("6. hapus <id>                : Hapus barang - Manager only (Syarat 6 & 8)\n");
-    kprint("7. meminfo | test_oom        : Cek RAM & uji Out of Memory (Syarat 6)\n");
-    kprint("8. vfs_ls | vfs_read <file>  : Lihat & baca file di RAMDisk (Syarat 7)\n");
-    kprint("   vfs_create <file> <isi>   : Buat file baru di RAMDisk\n");
-    kprint("   vfs_update <file> <isi>   : Ubah isi file di RAMDisk\n");
-    kprint("   vfs_del <file>            : Hapus file di RAMDisk\n");
+    kprint("7. meminfo                   : Lihat penggunaan heap\n");
+    kprint("8. vfs_ls                    : Lihat file di RAMDisk\n");
     kprint("9. threads                   : Lihat status kernel thread (Syarat 2 & 3)\n");
     kprint("10. test_race <on|off>       : Uji Race Condition & Mutex (Syarat 4)\n");
-    kprint("11. test_deadlock | fix_dl   : Uji Deadlock & Solusinya (Syarat 5)\n");
+    kprint("11. test_deadlock            : Uji deadlock (fix_dl untuk solusinya)\n");
     kprint("12. clear                    : Bersihkan layar\n");
+    kprint("13. ubah <id> <nama> <hrg> <stk> : Ubah data barang (Manager only)\n");
+    kprint("   Pilih angka saja; sistem akan meminta parameter jika diperlukan.\n");
+    kprint("   Perintah tambahan: test_oom, fix_dl, vfs_read/create/update/del.\n");
 }
 
 // Helper sederhana memecah argumen spasi
@@ -45,9 +45,133 @@ static int parse_args(char* line, char* argv[], int max_args) {
     return argc;
 }
 
+static void join_args(char* dest, size_t capacity, char* argv[], int first, int argc) {
+    size_t used = 0;
+    dest[0] = '\0';
+    for (int a = first; a < argc; a++) {
+        if (a > first && used + 1 < capacity) dest[used++] = ' ';
+        for (size_t i = 0; argv[a][i] && used + 1 < capacity; i++) dest[used++] = argv[a][i];
+    }
+    dest[used] = '\0';
+}
+
+// Ubah angka pilihan help menjadi perintah sebelum parsing.
+static void expand_menu_number(char* line) {
+    static const char* const commands[] = {
+        "katalog", "cari", "beli", "login", "tambah", "hapus",
+        "meminfo", "vfs_ls", "threads", "test_race", "test_deadlock", "clear", "ubah"
+    };
+    if (line[0] < '1' || line[0] > '9') return;
+    int number = line[0] - '0';
+    int offset = 1;
+    if (line[offset] >= '0' && line[offset] <= '9') number = number * 10 + line[offset++] - '0';
+    if (number < 1 || number > 13 || (line[offset] != '\0' && line[offset] != ' ')) return;
+    while (line[offset] == ' ') offset++;
+
+    char expanded[128];
+    int out = 0;
+    const char* command = commands[number - 1];
+    while (*command) expanded[out++] = *command++;
+    if (line[offset]) {
+        expanded[out++] = ' ';
+        while (line[offset] && out < 126) expanded[out++] = line[offset++];
+    }
+    expanded[out] = '\0';
+    strcpy(line, expanded);
+}
+
+static bool parse_nonnegative_int(const char* text, int* value) {
+    if (!text || !text[0]) return false;
+    int result = 0;
+    for (size_t i = 0; text[i]; i++) {
+        if (text[i] < '0' || text[i] > '9') return false;
+        int digit = text[i] - '0';
+        if (result > (2147483647 - digit) / 10) return false;
+        result = result * 10 + digit;
+    }
+    *value = result;
+    return true;
+}
+
+static void print_live_status(void) {
+    size_t files = 0, vfs_bytes = 0;
+    vfs_usage(&files, &vfs_bytes);
+    term_set_color(10, 0);
+    kprint("SOS [heap "); kprint_int((int)mm_used_bytes()); kprint("/65536B | vfs ");
+    kprint_int((int)files); kprint("/16, "); kprint_int((int)vfs_bytes); kprint("B]> ");
+    term_set_color(15, 0);
+}
+
+static void read_input_line(const char* prompt, char* buffer, size_t capacity) {
+    size_t idx = 0;
+    if (prompt) kprint(prompt);
+    while (1) {
+        char c = keyboard_getchar();
+        if ((uint8_t)c == 0x80) {
+            term_scroll_view(1);
+        } else if ((uint8_t)c == 0x81) {
+            term_scroll_view(-1);
+        } else if (c == '\n') {
+            kprint("\n");
+            buffer[idx] = '\0';
+            return;
+        } else if (c == '\b') {
+            if (idx > 0) {
+                idx--;
+                kprint("\b");
+            }
+        } else if (idx + 1 < capacity) {
+            c = ascii_to_lower(c);
+            buffer[idx++] = c;
+            char tmp[2] = { c, '\0' };
+            kprint(tmp);
+        }
+    }
+}
+
+static void prepend_command(char* line, size_t capacity, const char* command) {
+    char args[128];
+    size_t i = 0;
+    while (line[i] && i + 1 < sizeof(args)) { args[i] = line[i]; i++; }
+    args[i] = '\0';
+    i = 0;
+    while (command[i] && i + 1 < capacity) { line[i] = command[i]; i++; }
+    if (args[0] && i + 1 < capacity) line[i++] = ' ';
+    size_t j = 0;
+    while (args[j] && i + 1 < capacity) line[i++] = args[j++];
+    line[i] = '\0';
+}
+
+static void prompt_menu_arguments(char* line, size_t capacity) {
+    if (strcmp(line, "2") == 0) {
+        read_input_line("Kata kunci: ", line, capacity);
+        if (line[0]) prepend_command(line, capacity, "cari");
+    } else if (strcmp(line, "3") == 0) {
+        read_input_line("ID dan jumlah (contoh: 1 2): ", line, capacity);
+        if (line[0]) prepend_command(line, capacity, "beli");
+    } else if (strcmp(line, "4") == 0) {
+        read_input_line("Role (kasir/manager): ", line, capacity);
+        if (line[0]) prepend_command(line, capacity, "login");
+    } else if (strcmp(line, "5") == 0) {
+        read_input_line("Nama harga stok (contoh: susu_uht 6000 30): ", line, capacity);
+        if (line[0]) prepend_command(line, capacity, "tambah");
+    } else if (strcmp(line, "6") == 0) {
+        read_input_line("ID barang: ", line, capacity);
+        if (line[0]) prepend_command(line, capacity, "hapus");
+    } else if (strcmp(line, "10") == 0) {
+        read_input_line("Tes race (on/off): ", line, capacity);
+        if (line[0]) prepend_command(line, capacity, "test_race");
+    } else if (strcmp(line, "13") == 0) {
+        read_input_line("ID nama harga stok: ", line, capacity);
+        if (line[0]) prepend_command(line, capacity, "ubah");
+    }
+}
+
 static void execute_command(char* line) {
-    char* argv[8];
-    int argc = parse_args(line, argv, 8);
+    for (int i = 0; line[i]; i++) line[i] = ascii_to_lower(line[i]);
+    expand_menu_number(line);
+    char* argv[128];
+    int argc = parse_args(line, argv, 128);
     if (argc == 0) return;
 
     if (strcmp(argv[0], "help") == 0) {
@@ -58,22 +182,35 @@ static void execute_command(char* line) {
         cmd_list_barang();
     } else if (strcmp(argv[0], "cari") == 0) {
         if (argc < 2) kprint("Penggunaan: cari <kata_kunci>\n");
-        else cmd_cari_barang(argv[1]);
+        else {
+            char keyword[128];
+            join_args(keyword, sizeof(keyword), argv, 1, argc);
+            for (size_t i = 0; keyword[i]; i++) if (keyword[i] == ' ') keyword[i] = '_';
+            cmd_cari_barang(keyword);
+        }
     } else if (strcmp(argv[0], "beli") == 0) {
-        if (argc < 3) kprint("Penggunaan: beli <id> <jumlah>\n");
-        else cmd_beli_barang(atoi(argv[1]), atoi(argv[2]));
+        int id, qty;
+        if (argc < 3 || !parse_nonnegative_int(argv[1], &id) || !parse_nonnegative_int(argv[2], &qty) || id == 0 || qty == 0)
+            kprint("Penggunaan: beli <id_positif> <jumlah_positif>\n");
+        else cmd_beli_barang(id, qty);
     } else if (strcmp(argv[0], "login") == 0) {
         if (argc < 2) kprint("Penggunaan: login <kasir|manager>\n");
         else cmd_login(argv[1]);
     } else if (strcmp(argv[0], "tambah") == 0) {
-        if (argc < 4) kprint("Penggunaan: tambah <nama_tanpa_spasi> <harga> <stok>\n");
-        else {
-            cmd_tambah_barang(argv[1], atoi(argv[2]), atoi(argv[3]));
-            kprint("[INFO] Perintah tambah selesai diproses.\n");
-        }
+        int price, stock;
+        if (argc < 4 || !parse_nonnegative_int(argv[2], &price) || !parse_nonnegative_int(argv[3], &stock))
+            kprint("Penggunaan: tambah <nama_tanpa_spasi> <harga> <stok>\n");
+        else if (cmd_tambah_barang(argv[1], price, stock)) kprint("[SUKSES] Barang berhasil ditambahkan.\n");
     } else if (strcmp(argv[0], "hapus") == 0) {
-        if (argc < 2) kprint("Penggunaan: hapus <id>\n");
-        else cmd_hapus_barang(atoi(argv[1]));
+        int id;
+        if (argc < 2 || !parse_nonnegative_int(argv[1], &id) || id == 0) kprint("Penggunaan: hapus <id_positif>\n");
+        else cmd_hapus_barang(id);
+    } else if (strcmp(argv[0], "ubah") == 0) {
+        int id, price, stock;
+        if (argc < 5 || !parse_nonnegative_int(argv[1], &id) || id == 0 ||
+            !parse_nonnegative_int(argv[3], &price) || !parse_nonnegative_int(argv[4], &stock))
+            kprint("Penggunaan: ubah <id> <nama_tanpa_spasi> <harga> <stok>\n");
+        else cmd_ubah_barang(id, argv[2], price, stock);
     } else if (strcmp(argv[0], "meminfo") == 0) {
         cmd_meminfo();
     } else if (strcmp(argv[0], "test_oom") == 0) {
@@ -82,8 +219,11 @@ static void execute_command(char* line) {
         vfs_list();
     } else if (strcmp(argv[0], "vfs_create") == 0) {
         if (argc < 3) kprint("Penggunaan: vfs_create <nama_file> <isi_teks>\n");
-        else if (vfs_create(argv[1], argv[2])) kprint("[VFS] File berhasil dibuat.\n");
-        else kprint("[VFS] Gagal membuat file (sudah ada / penuh).\n");
+        else {
+            char content[512]; join_args(content, sizeof(content), argv, 2, argc);
+            if (vfs_create(argv[1], content)) kprint("[VFS] File berhasil dibuat.\n");
+            else kprint("[VFS] Gagal membuat file (nama duplikat / ukuran melewati batas / penuh).\n");
+        }
     } else if (strcmp(argv[0], "vfs_read") == 0) {
         if (argc < 2) kprint("Penggunaan: vfs_read <nama_file>\n");
         else {
@@ -93,12 +233,17 @@ static void execute_command(char* line) {
         }
     } else if (strcmp(argv[0], "vfs_update") == 0) {
         if (argc < 3) kprint("Penggunaan: vfs_update <nama_file> <isi_baru>\n");
-        else if (vfs_update(argv[1], argv[2])) kprint("[VFS] File berhasil diperbarui.\n");
-        else kprint("[VFS] File tidak ditemukan.\n");
+        else {
+            char content[512]; join_args(content, sizeof(content), argv, 2, argc);
+            if (vfs_update(argv[1], content)) kprint("[VFS] File berhasil diperbarui.\n");
+            else kprint("[VFS] File tidak ditemukan atau isi terlalu besar.\n");
+        }
     } else if (strcmp(argv[0], "vfs_del") == 0) {
         if (argc < 2) kprint("Penggunaan: vfs_del <nama_file>\n");
-        else if (vfs_delete(argv[1])) kprint("[VFS] File berhasil dihapus.\n");
-        else kprint("[VFS] File tidak ditemukan.\n");
+        else {
+            if (vfs_delete(argv[1])) kprint("[VFS] File berhasil dihapus.\n");
+            else kprint("[VFS] File tidak ditemukan.\n");
+        }
     } else if (strcmp(argv[0], "threads") == 0) {
         cmd_threads();
     } else if (strcmp(argv[0], "test_race") == 0) {
@@ -128,28 +273,9 @@ void kernel_main(void) {
 
     char cmd_buf[128];
     while (1) {
-        term_set_color(10, 0);
-        kprint("MartOS> ");
-        term_set_color(15, 0);
-
-        int idx = 0;
-        while (1) {
-            char c = keyboard_getchar();
-            if (c == '\n') {
-                kprint("\n");
-                cmd_buf[idx] = '\0';
-                break;
-            } else if (c == '\b') {
-                if (idx > 0) {
-                    idx--;
-                    kprint("\b");
-                }
-            } else if (idx < 126) {
-                cmd_buf[idx++] = c;
-                char tmp[2] = {c, '\0'};
-                kprint(tmp);
-            }
-        }
+        print_live_status();
+        read_input_line(NULL, cmd_buf, sizeof(cmd_buf));
+        prompt_menu_arguments(cmd_buf, sizeof(cmd_buf));
         execute_command(cmd_buf);
     }
 }

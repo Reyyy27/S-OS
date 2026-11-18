@@ -1,4 +1,4 @@
-# MartOS - Mini Operating System (Kasir & Inventaris Minimarket)
+# SOS - Mini Operating System (Kasir & Inventaris Minimarket)
 
 MartOS adalah kernel sistem operasi 32-bit sederhana (x86 Multiboot) yang dirancang untuk memenuhi seluruh 8 ketentuan minimum Tugas Besar Sistem Operasi.
 
@@ -22,8 +22,9 @@ make run
 ## 3. Panduan Pengujian 8 Ketentuan Minimum (Demo ke Dosen)
 
 1. **Bootstrapping & CLI Kernel**
-   - Jalankan `make run`. Logo ASCII **MartOS** akan muncul di layar.
-   - Jalankan perintah `help`, `katalog`, `cari indomie`, atau `beli 1 2`.
+   - Jalankan `make run`. Logo ASCII **SOS** akan muncul di layar.
+   - Jalankan `help`, lalu masukkan nomor pilihan. Pilihan yang membutuhkan data akan bertanya di prompt (misalnya `2` meminta kata kunci dan `3` meminta ID serta jumlah). Perintah lengkap seperti `cari indomie` dan `beli 1 2` juga tetap bisa diketik langsung. Prompt menampilkan penggunaan heap dan RAMDisk setelah setiap perintah.
+   - Untuk melihat efek transaksi: jalankan `katalog`, `beli 1 2`, lalu `katalog` lagi. Output transaksi menampilkan stok sebelum/sesudah dan status struk VFS.
 
 2. **Pengelolaan Proses & Thread**
    - Ketik `threads` untuk menampilkan tabel Kernel Thread beserta perubahan statusnya (`NEW`, `READY`, `RUNNING`, `WAITING`, `TERMINATED`).
@@ -41,7 +42,8 @@ make run
 
 6. **Alokator Memori Dinamis (`kmalloc` & `kfree`)**
    - Ketik `meminfo` untuk melihat kapasitas awal heap (64 KB).
-   - Login sebagai manager (`login manager`), lalu `tambah Susu_UHT 6000 30` dan cek `meminfo` (memori terpakai bertambah).
+   - Login sebagai manager (`login manager`), lalu `tambah Susu_UHT 6000 30` dan lihat pemakaian heap di prompt (memori terpakai bertambah).
+   - Ubah barang dengan `ubah 6 Susu_UHT 6500 25`, lalu hapus dengan `hapus 6` (pemakaian heap berkurang).
    - Ketik `hapus 6` dan cek `meminfo` lagi (memori terpakai berkurang / dilepas).
    - Ketik `test_oom` untuk menguji alokasi berulang sampai penuh dan menangani *Out of Memory* secara aman tanpa crash.
 
