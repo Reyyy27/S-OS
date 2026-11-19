@@ -12,6 +12,23 @@ static size_t view_offset = 0;
 static size_t term_col = 0;
 static uint8_t term_color = 0x0F; // White on Black
 
+static void term_update_cursor(void) {
+    size_t live_top = term_line >= VGA_HEIGHT - 1 ? term_line - (VGA_HEIGHT - 1) : 0;
+    if (view_offset != 0) {
+        outb(0x3D4, 0x0A);
+        outb(0x3D5, inb(0x3D5) | 0x20);
+        return;
+    }
+
+    outb(0x3D4, 0x0A);
+    outb(0x3D5, inb(0x3D5) & (uint8_t)~0x20);
+    uint16_t position = (uint16_t)((term_line - live_top) * VGA_WIDTH + term_col);
+    outb(0x3D4, 0x0F);
+    outb(0x3D5, (uint8_t)(position & 0xFF));
+    outb(0x3D4, 0x0E);
+    outb(0x3D5, (uint8_t)(position >> 8));
+}
+
 static inline uint16_t vga_entry(unsigned char uc, uint8_t color) {
     return (uint16_t)uc | (uint16_t)color << 8;
 }
@@ -29,6 +46,7 @@ void term_clear(void) {
     term_col = 0;
     view_offset = 0;
     for (size_t i = 0; i < VGA_WIDTH * VGA_HEIGHT; i++) VGA_BUFFER[i] = blank;
+    term_update_cursor();
 }
 
 static void redraw_view(void) {
@@ -39,6 +57,7 @@ static void redraw_view(void) {
         for (size_t x = 0; x < VGA_WIDTH; x++)
             VGA_BUFFER[y * VGA_WIDTH + x] = line < oldest_line ? vga_entry(' ', term_color) : terminal_lines[line % SCROLLBACK_LINES][x];
     }
+    term_update_cursor();
 }
 
 void term_scroll_view(int lines) {
