@@ -1,4 +1,4 @@
-# Makefile untuk MartOS (Ubuntu / WSL2)
+# Makefile untuk SOS (Ubuntu / WSL2)
 ASM = nasm
 CC = gcc
 LD = ld
@@ -8,7 +8,7 @@ LDFLAGS = -m elf_i386 -T linker.ld
 
 OBJS = boot.o kernel.o utils.o memory.o vfs.o sched_sync.o mart.o
 
-all: martos.bin
+all: sos.bin
 
 boot.o: boot.asm
 	$(ASM) -f elf32 boot.asm -o boot.o
@@ -16,11 +16,11 @@ boot.o: boot.asm
 %.o: %.c mart.h
 	$(CC) $(CFLAGS) -c $< -o $@
 
-martos.bin: $(OBJS)
-	$(LD) $(LDFLAGS) -o martos.bin $(OBJS)
+sos.bin: $(OBJS)
+	$(LD) $(LDFLAGS) -o sos.bin $(OBJS)
 
-run: martos.bin
-	qemu-system-i386 -kernel martos.bin
+run: sos.bin
+	qemu-system-i386 -kernel sos.bin -device isa-debug-exit,iobase=0xf4,iosize=0x04
 
 clean:
-	rm -f *.o martos.bin
+	rm -f *.o sos.bin

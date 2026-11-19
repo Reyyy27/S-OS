@@ -1,4 +1,4 @@
-; boot.asm - Bootloader Multiboot & Low-level CPU routines untuk MartOS (x86 32-bit)
+; boot.asm - Bootloader Multiboot & Low-level CPU routines untuk SOS (x86 32-bit)
 bits 32
 
 MBALIGN  equ  1 << 0
@@ -40,6 +40,7 @@ idt_load:
 
 ; Timer IRQ0 Handler (Preemptive Context Switch)
 extern timer_handler_c
+extern yield_handler_c
 global irq0_stub
 irq0_stub:
     pusha                   ; Simpan register umum (EAX, ECX, EDX, EBX, ESP, EBP, ESI, EDI)
@@ -54,7 +55,7 @@ global isr80_stub
 isr80_stub:
     pusha
     push esp
-    call timer_handler_c
+    call yield_handler_c
     mov esp, eax
     popa
     iret

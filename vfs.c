@@ -27,7 +27,7 @@ void vfs_init(void) {
         ramdisk[i].content[0] = '\0';
     }
     // Buat file default
-    vfs_create("info_toko.txt", "MartOS Minimarket - Jl. Soekarno Hatta Km.15 Balikpapan");
+    vfs_create("info_toko.txt", "SOS Minimarket - Jl. Soekarno Hatta Km.15 Balikpapan");
     vfs_create("struk.txt", "Belum ada transaksi tercatat.");
 }
 

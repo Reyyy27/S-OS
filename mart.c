@@ -33,7 +33,7 @@ void cmd_login(const char* role_str) {
 }
 
 void cmd_list_barang(void) {
-    kprint("=== KATALOG INVENTARIS MARTOS ===\n");
+    kprint("=== KATALOG INVENTARIS SOS ===\n");
     kprint("ID  | NAMA BARANG          | HARGA (Rp) | STOK\n");
     kprint("----+----------------------+------------+------\n");
     Barang* curr = head_barang;
