@@ -28,6 +28,8 @@ static void print_help(void) {
     kprint("11. test_deadlock            : Uji deadlock (fix_dl untuk solusinya)\n");
     kprint("12. clear                    : Bersihkan layar\n");
     kprint("13. ubah <id> <nama> <hrg> <stk> : Ubah data barang (Manager only)\n");
+    kprint("14. demo_rr                  : Demo Round-Robin task A-D secara live\n");
+    kprint("15. exit                     : Matikan SOS dan keluar dari QEMU\n");
     kprint("   Pilih angka saja; sistem akan meminta parameter jika diperlukan.\n");
     kprint("   Perintah tambahan: test_oom, fix_dl, vfs_read/create/update/del.\n");
 }
@@ -59,13 +61,13 @@ static void join_args(char* dest, size_t capacity, char* argv[], int first, int 
 static void expand_menu_number(char* line) {
     static const char* const commands[] = {
         "katalog", "cari", "beli", "login", "tambah", "hapus",
-        "meminfo", "vfs_ls", "threads", "test_race", "test_deadlock", "clear", "ubah"
+        "meminfo", "vfs_ls", "threads", "test_race", "test_deadlock", "clear", "ubah", "demo_rr", "exit"
     };
     if (line[0] < '1' || line[0] > '9') return;
     int number = line[0] - '0';
     int offset = 1;
     if (line[offset] >= '0' && line[offset] <= '9') number = number * 10 + line[offset++] - '0';
-    if (number < 1 || number > 13 || (line[offset] != '\0' && line[offset] != ' ')) return;
+    if (number < 1 || number > 15 || (line[offset] != '\0' && line[offset] != ' ')) return;
     while (line[offset] == ' ') offset++;
 
     char expanded[128];
@@ -176,6 +178,14 @@ static void execute_command(char* line) {
 
     if (strcmp(argv[0], "help") == 0) {
         print_help();
+    } else if (strcmp(argv[0], "exit") == 0) {
+        kprint("Mematikan SOS...\n");
+        asm volatile("cli");
+        // ACPI poweroff untuk QEMU, lalu isa-debug-exit pada target `make run`.
+        asm volatile("outw %0, %1" : : "a"((uint16_t)0x2000), "Nd"((uint16_t)0x0604));
+        asm volatile("outw %0, %1" : : "a"((uint16_t)0x2000), "Nd"((uint16_t)0xB004));
+        asm volatile("outl %0, %1" : : "a"((uint32_t)0), "Nd"((uint16_t)0x00F4));
+        for (;;) asm volatile("hlt");
     } else if (strcmp(argv[0], "clear") == 0) {
         term_clear();
     } else if (strcmp(argv[0], "katalog") == 0) {
@@ -250,6 +260,8 @@ static void execute_command(char* line) {
         if (argc < 2) kprint("Penggunaan: test_race <on|off>\n");
         else if (strcmp(argv[1], "on") == 0) cmd_test_race(true);
         else cmd_test_race(false);
+    } else if (strcmp(argv[0], "demo_rr") == 0) {
+        cmd_demo_round_robin();
     } else if (strcmp(argv[0], "test_deadlock") == 0) {
         cmd_test_deadlock();
     } else if (strcmp(argv[0], "fix_dl") == 0) {

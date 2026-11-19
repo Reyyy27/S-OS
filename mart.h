@@ -97,6 +97,7 @@ void mutex_lock(Mutex* m);
 void mutex_unlock(Mutex* m);
 
 void cmd_test_race(bool use_mutex);
+void cmd_demo_round_robin(void);
 void cmd_test_deadlock(void);
 void cmd_fix_deadlock(void);
 

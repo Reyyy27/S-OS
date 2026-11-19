@@ -67,13 +67,51 @@ void pit_init(uint32_t freq) {
 // THREAD MANAGEMENT & ROUND-ROBIN SCHEDULER
 // ==========================================
 #define MAX_THREADS 8
+#define RR_QUANTUM_TICKS 3
+#define RR_DEMO_TASKS 4
+#define RR_DEMO_HISTORY 32
+#define THREAD_STATE_HISTORY 32
 static TCB threads[MAX_THREADS];
+static ThreadState state_history[MAX_THREADS][THREAD_STATE_HISTORY];
+static uint8_t state_history_count[MAX_THREADS];
 static int current_tid = 0;
 static volatile uint32_t system_ticks = 0;
+static uint32_t quantum_ticks = 0;
+static bool rr_demo_active = false;
+static volatile int rr_demo_finished;
+static int rr_demo_tids[RR_DEMO_TASKS];
+static volatile uint32_t rr_task_ticks[MAX_THREADS];
+static uint32_t rr_history_tid[RR_DEMO_HISTORY];
+static uint32_t rr_history_quantum[RR_DEMO_HISTORY];
+static uint32_t rr_history_count = 0;
+static const uint32_t rr_task_burst_ticks[RR_DEMO_TASKS] = { 5, 8, 4, 10 };
+
+static int rr_demo_index(int tid) {
+    for (int i = 0; i < RR_DEMO_TASKS; i++) {
+        if (rr_demo_tids[i] == tid) return i;
+    }
+    return -1;
+}
+
+static void rr_record_quantum(int tid, uint32_t ticks) {
+    if (rr_history_count < RR_DEMO_HISTORY) {
+        rr_history_tid[rr_history_count] = (uint32_t)tid;
+        rr_history_quantum[rr_history_count] = ticks;
+        rr_history_count++;
+    }
+}
+
+static void set_thread_state(int tid, ThreadState state) {
+    if (tid < 0 || tid >= MAX_THREADS) return;
+    if (threads[tid].state != state && state_history_count[tid] < THREAD_STATE_HISTORY) {
+        state_history[tid][state_history_count[tid]++] = state;
+    }
+    threads[tid].state = state;
+}
 
 static void thread_exit(void) {
     asm volatile("cli");
-    threads[current_tid].state = THREAD_TERMINATED;
+    set_thread_state(current_tid, THREAD_TERMINATED);
     threads[current_tid].active = false;
     asm volatile("sti");
     while (1) {
@@ -85,15 +123,17 @@ void scheduler_init(void) {
     for (int i = 0; i < MAX_THREADS; i++) {
         threads[i].active = false;
         threads[i].state = THREAD_TERMINATED;
+        state_history_count[i] = 0;
         threads[i].wait_reason = "-";
     }
     // Thread 0 adalah Shell / Kernel Main saat ini
     threads[0].tid = 0;
     strcpy(threads[0].name, "Shell_Utama");
-    threads[0].state = THREAD_RUNNING;
+    set_thread_state(0, THREAD_RUNNING);
     threads[0].active = true;
     threads[0].wait_reason = "-";
     current_tid = 0;
+    quantum_ticks = 0;
 }
 
 int thread_create(const char* name, void (*entry)(void)) {
@@ -112,7 +152,8 @@ int thread_create(const char* name, void (*entry)(void)) {
 
     threads[slot].tid = slot;
     strcpy(threads[slot].name, name);
-    threads[slot].state = THREAD_NEW;
+    state_history_count[slot] = 0;
+    set_thread_state(slot, THREAD_NEW);
     threads[slot].wait_reason = "-";
 
     // Setup initial stack frame sesuai urutan popa + iret di irq0_stub
@@ -128,20 +169,16 @@ int thread_create(const char* name, void (*entry)(void)) {
     }
 
     threads[slot].esp = (uint32_t)sp;
-    threads[slot].state = THREAD_READY;
+    set_thread_state(slot, THREAD_READY);
     threads[slot].active = true;
     asm volatile("sti");
     return slot;
 }
 
-// Dipanggil dari irq0_stub / isr80_stub
-uint32_t timer_handler_c(uint32_t old_esp) {
-    system_ticks++;
-    outb(0x20, 0x20); // Send EOI ke Master PIC
-
+static uint32_t schedule_next(uint32_t old_esp) {
     threads[current_tid].esp = old_esp;
     if (threads[current_tid].state == THREAD_RUNNING) {
-        threads[current_tid].state = THREAD_READY;
+        set_thread_state(current_tid, THREAD_READY);
     }
 
     // Round-Robin pemilihan thread berikutnya
@@ -155,8 +192,44 @@ uint32_t timer_handler_c(uint32_t old_esp) {
     }
 
     current_tid = next;
-    threads[current_tid].state = THREAD_RUNNING;
+    set_thread_state(current_tid, THREAD_RUNNING);
+    quantum_ticks = 0;
     return threads[current_tid].esp;
+}
+
+// IRQ0: satu tick PIT = 10 ms. Thread diberi quantum tetap 3 tick (30 ms).
+uint32_t timer_handler_c(uint32_t old_esp) {
+    system_ticks++;
+    outb(0x20, 0x20); // EOI ke Master PIC
+
+    int demo_index = rr_demo_active ? rr_demo_index(current_tid) : -1;
+    uint32_t quantum_limit = RR_QUANTUM_TICKS;
+    quantum_ticks++;
+    if (demo_index >= 0) {
+        rr_task_ticks[current_tid]++;
+        if (rr_task_ticks[current_tid] >= rr_task_burst_ticks[demo_index]) {
+            rr_record_quantum(current_tid, quantum_ticks);
+            set_thread_state(current_tid, THREAD_TERMINATED);
+            threads[current_tid].active = false;
+            rr_demo_finished++;
+            return schedule_next(old_esp);
+        }
+    }
+    if (quantum_ticks < quantum_limit && threads[current_tid].active &&
+        threads[current_tid].state == THREAD_RUNNING) {
+        threads[current_tid].esp = old_esp;
+        return old_esp;
+    }
+
+    if (demo_index >= 0) {
+        rr_record_quantum(current_tid, quantum_ticks);
+    }
+    return schedule_next(old_esp);
+}
+
+// int 0x80 untuk yield sukarela; tidak menambah hitungan tick PIT.
+uint32_t yield_handler_c(uint32_t old_esp) {
+    return schedule_next(old_esp);
 }
 
 void thread_yield(void) {
@@ -186,8 +259,7 @@ void cmd_threads(void) {
     kprint("TID | NAMA THREAD          | STATUS     | KETERANGAN\n");
     kprint("----+----------------------+------------+--------------------\n");
     for (int i = 0; i < MAX_THREADS; i++) {
-        if (threads[i].active || threads[i].tid == i) {
-            if (!threads[i].active && i > 2) continue;
+        if (threads[i].active || threads[i].name[0] != '\0') {
             kprint(" "); kprint_int(threads[i].tid); kprint("  | ");
             kprint(threads[i].name);
             int pad = 20 - (int)strlen(threads[i].name);
@@ -198,6 +270,17 @@ void cmd_threads(void) {
             while (pad-- > 0) kprint(" ");
             kprint(" | ");
             kprint(threads[i].wait_reason);
+            kprint("\n");
+            kprint("     Siklus: ");
+            if (state_history_count[i] == 0) {
+                kprint(state_to_str(threads[i].state));
+            } else {
+                for (int j = 0; j < state_history_count[i]; j++) {
+                    if (j > 0) kprint(" -> ");
+                    kprint(state_to_str(state_history[i][j]));
+                }
+                if (state_history_count[i] == THREAD_STATE_HISTORY) kprint(" -> ...");
+            }
             kprint("\n");
         }
     }
@@ -218,13 +301,13 @@ void mutex_lock(Mutex* m) {
         if (m->locked == 0) {
             m->locked = 1;
             m->owner_tid = current_tid;
-            threads[current_tid].state = THREAD_RUNNING;
+            set_thread_state(current_tid, THREAD_RUNNING);
             threads[current_tid].wait_reason = "-";
             asm volatile("sti");
             return;
         }
         // Tandai status WAITING agar terlihat saat command 'threads' dipanggil!
-        threads[current_tid].state = THREAD_WAITING;
+        set_thread_state(current_tid, THREAD_WAITING);
         threads[current_tid].wait_reason = m->name;
         asm volatile("sti");
         thread_yield();
@@ -241,7 +324,7 @@ void mutex_unlock(Mutex* m) {
     for (int i = 0; i < MAX_THREADS; i++) {
         if (threads[i].active && threads[i].state == THREAD_WAITING &&
             threads[i].wait_reason == m->name) {
-            threads[i].state = THREAD_READY;
+            set_thread_state(i, THREAD_READY);
             threads[i].wait_reason = "-";
         }
     }
@@ -296,6 +379,75 @@ void cmd_test_race(bool use_mutex) {
         kprint(" -> [DATA RUSAK / RACE CONDITION TERJADI!]\n");
     }
     term_set_color(15, 0);
+}
+
+// ==========================================
+// DEMO ROUND-ROBIN TERLIHAT DI LAYAR
+// ==========================================
+static volatile int rr_demo_stop;
+
+static void rr_demo_worker(void) {
+    volatile uint32_t work = 0;
+    // Timer IRQ menghentikan task setelah tiga quantum yang sudah ditetapkan.
+    while (!rr_demo_stop) work++;
+    rr_demo_finished++;
+}
+
+static void rr_task_a(void) { rr_demo_worker(); }
+static void rr_task_b(void) { rr_demo_worker(); }
+static void rr_task_c(void) { rr_demo_worker(); }
+static void rr_task_d(void) { rr_demo_worker(); }
+
+void cmd_demo_round_robin(void) {
+    static const char* names[] = { "Task_A", "Task_B", "Task_C", "Task_D" };
+    static const char* labels[] = { "A", "B", "C", "D" };
+    static void (*entries[])(void) = { rr_task_a, rr_task_b, rr_task_c, rr_task_d };
+    int created = 0;
+    rr_demo_stop = 0;
+    rr_demo_finished = 0;
+    rr_demo_active = false;
+    rr_history_count = 0;
+    for (int i = 0; i < MAX_THREADS; i++) {
+        rr_task_ticks[i] = 0;
+    }
+    for (int i = 0; i < RR_DEMO_TASKS; i++) rr_demo_tids[i] = -1;
+
+    kprint("[DEMO ROUND-ROBIN] Quantum tetap 3 tick; kebutuhan CPU: A=5, B=8, C=4, D=10 tick.\n");
+    for (int i = 0; i < 4; i++) {
+        int tid = thread_create(names[i], entries[i]);
+        if (tid < 0) {
+            rr_demo_stop = 1;
+            kprint("[DEMO] Slot thread tidak cukup; menghentikan task yang sudah dibuat.\n");
+            break;
+        }
+        rr_demo_tids[i] = tid;
+        created++;
+    }
+    if (created == RR_DEMO_TASKS) rr_demo_active = true;
+    while (rr_demo_finished < created) thread_yield();
+    rr_demo_active = false;
+
+    kprint("\n=== HISTORI ROUND-ROBIN (sisa CPU dalam tick) ===\n");
+    uint32_t remaining[RR_DEMO_TASKS];
+    for (int i = 0; i < RR_DEMO_TASKS; i++) remaining[i] = rr_task_burst_ticks[i];
+    for (uint32_t i = 0; i < rr_history_count; i++) {
+        int task = -1;
+        for (int j = 0; j < RR_DEMO_TASKS; j++) {
+            if (rr_demo_tids[j] == (int)rr_history_tid[i]) task = j;
+        }
+        if (task >= 0) {
+            if (rr_history_quantum[i] >= remaining[task]) remaining[task] = 0;
+            else remaining[task] -= rr_history_quantum[i];
+            kprint("Giliran "); kprint_int((int)i + 1);
+            kprint(": Task_"); kprint(labels[task]);
+            kprint(" memakai "); kprint_int((int)rr_history_quantum[i]);
+            kprint(" tick; sisa "); kprint_int((int)remaining[task]);
+            kprint(" tick; status ");
+            kprint(remaining[task] == 0 ? "TERMINATED\n" : "READY\n");
+        }
+    }
+    kprint("Quantum maksimum setiap giliran 3 tick (30 ms); task selesai saat sisa CPU 0.\n");
+    kprint("[DEMO] Selesai.\n");
 }
 
 // ==========================================

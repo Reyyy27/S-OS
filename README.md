@@ -1,6 +1,6 @@
 # SOS - Mini Operating System (Kasir & Inventaris Minimarket)
 
-MartOS adalah kernel sistem operasi 32-bit sederhana (x86 Multiboot) yang dirancang untuk memenuhi seluruh 8 ketentuan minimum Tugas Besar Sistem Operasi.
+SOS adalah kernel sistem operasi 32-bit sederhana (x86 Multiboot) yang dirancang untuk memenuhi seluruh 8 ketentuan minimum Tugas Besar Sistem Operasi.
 
 ## 1. Persiapan Toolchain di WSL2 Ubuntu
 Jalankan perintah berikut sekali saja di terminal Ubuntu WSL2 untuk menginstal compiler, assembler, dan QEMU:
@@ -17,7 +17,7 @@ Masuk ke direktori hasil ekstrak ZIP ini, lalu jalankan:
 make
 make run
 ```
-*(Catatan: Jika menggunakan WSL2 tanpa GUI/WSLg untuk tampilan QEMU, jalankan `qemu-system-i386 -kernel martos.bin -display curses` atau aktifkan X11/WSLg).*
+*(Catatan: Jika menggunakan WSL2 tanpa GUI/WSLg untuk tampilan QEMU, jalankan `qemu-system-i386 -kernel sos.bin -display curses` atau aktifkan X11/WSLg).*
 
 ## 3. Panduan Pengujian 8 Ketentuan Minimum (Demo ke Dosen)
 
@@ -27,10 +27,11 @@ make run
    - Untuk melihat efek transaksi: jalankan `katalog`, `beli 1 2`, lalu `katalog` lagi. Output transaksi menampilkan stok sebelum/sesudah dan status struk VFS.
 
 2. **Pengelolaan Proses & Thread**
-   - Ketik `threads` untuk menampilkan tabel Kernel Thread beserta perubahan statusnya (`NEW`, `READY`, `RUNNING`, `WAITING`, `TERMINATED`).
+   - Ketik `threads` untuk menampilkan tabel Kernel Thread dan histori siklus status per TID (`NEW`, `READY`, `RUNNING`, `WAITING`, `TERMINATED`). `WAITING` tercatat jika thread benar-benar terblokir, misalnya saat `test_deadlock`.
 
 3. **Penjadwalan CPU Preemptive**
    - Menggunakan Programmable Interval Timer (PIT) IRQ0 pada frekuensi 100 Hz yang memicu *context switching* nyata di level register (`pusha`/`popa` + `iret` di `boot.asm`).
+   - Ketik `demo_rr` atau pilih menu `14` untuk menjalankan Round-Robin dengan quantum tetap 3 tick PIT. Total kebutuhan CPU task A, B, C, dan D adalah 5, 8, 4, dan 10 tick; histori giliran, sisa waktu, dan status akhir ditampilkan setelah selesai.
 
 4. **Sinkronisasi (Race Condition vs Mutex)**
    - Ketik `test_race off` -> Dua thread kasir memotong stok 1000 secara paralel **tanpa mutex**. Hasil akhir tidak akan 0 (terbukti terjadi *race condition*).
@@ -58,3 +59,6 @@ make run
 8. **Proteksi & Hak Akses**
    - Secara default role adalah `kasir`. Coba ketik `hapus 1` -> Sistem akan menolak dengan pesan `[ACCESS DENIED]`.
    - Ketik `login manager`, lalu coba `hapus 1` lagi -> Berhasil dieksekusi.
+
+9. **Keluar dari OS**
+   - Ketik `exit` atau pilih menu `15` untuk mematikan SOS dan keluar dari QEMU.
