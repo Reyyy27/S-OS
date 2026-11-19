@@ -22,7 +22,7 @@ make run
 ## 3. Panduan Pengujian 8 Ketentuan Minimum (Demo ke Dosen)
 
 1. **Bootstrapping & CLI Kernel**
-   - Jalankan `make run`. Logo ASCII **SOS** akan muncul di layar.
+   - Jalankan `make run`. Logo ASCII **SOS** dan pesan `Press any key to enter OS...` muncul. Tekan tombol apa pun untuk masuk; menu `help` ditampilkan otomatis sebelum prompt pertama. Perintah `help` tetap tersedia kapan saja.
    - Jalankan `help`, lalu masukkan nomor pilihan. Pilihan yang membutuhkan data akan bertanya di prompt (misalnya `2` meminta kata kunci dan `3` meminta ID serta jumlah). Perintah lengkap seperti `cari indomie` dan `beli 1 2` juga tetap bisa diketik langsung. Prompt menampilkan penggunaan heap dan RAMDisk setelah setiap perintah.
    - Untuk melihat efek transaksi: jalankan `katalog`, `beli 1 2`, lalu `katalog` lagi. Output transaksi menampilkan stok sebelum/sesudah dan status struk VFS.
 

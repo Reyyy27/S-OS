@@ -10,7 +10,7 @@ static void print_banner(void) {
     term_set_color(11, 0);
     kprint(" Sistem Operasi Kasir & Inventaris Minimarket\n");
     term_set_color(15, 0);
-    kprint(" Ketik 'help' untuk melihat daftar perintah.\n\n");
+    kprint("\n Press any key to enter OS...\n");
 }
 
 static void print_help(void) {
@@ -32,6 +32,14 @@ static void print_help(void) {
     kprint("15. exit                     : Matikan SOS dan keluar dari QEMU\n");
     kprint("   Pilih angka saja; sistem akan meminta parameter jika diperlukan.\n");
     kprint("   Perintah tambahan: test_oom, fix_dl, vfs_read/create/update/del.\n");
+}
+
+static void wait_for_start_key(void) {
+    while (1) {
+        char key = keyboard_getchar();
+        // Panah navigasi bukan tombol konfirmasi; tombol lain melanjutkan boot.
+        if ((uint8_t)key != 0x80 && (uint8_t)key != 0x81) return;
+    }
 }
 
 // Helper sederhana memecah argumen spasi
@@ -282,6 +290,9 @@ void kernel_main(void) {
 
     mart_init();
     print_banner();
+    wait_for_start_key();
+    kprint("\nOS siap. Berikut menu perintah:\n\n");
+    print_help();
 
     char cmd_buf[128];
     while (1) {
