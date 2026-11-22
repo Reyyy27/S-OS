@@ -455,6 +455,14 @@ void cmd_demo_round_robin(void) {
 // ==========================================
 static Mutex mutex_edc;
 static Mutex mutex_printer;
+static int deadlock_tids[2] = { -1, -1 };
+static const char* deadlock_thread_names[2] = { "Kasir1_DL", "Kasir2_DL" };
+
+static bool deadlock_thread_active(int index) {
+    int tid = deadlock_tids[index];
+    return tid > 0 && tid < MAX_THREADS && threads[tid].active &&
+        strcmp(threads[tid].name, deadlock_thread_names[index]) == 0;
+}
 
 static void kasir1_deadlock(void) {
     mutex_lock(&mutex_edc);
@@ -477,12 +485,17 @@ static void kasir2_deadlock(void) {
 }
 
 void cmd_test_deadlock(void) {
+    if (deadlock_thread_active(0) || deadlock_thread_active(1)) {
+        kprint("[INFO] Simulasi deadlock masih aktif. Jalankan 'fix_dl' sebelum mengulang.\n");
+        return;
+    }
+
     mutex_init(&mutex_edc, "mutex_edc");
     mutex_init(&mutex_printer, "mutex_printer");
 
     kprint("[SIMULASI DEADLOCK] Menjalankan Kasir 1 & Kasir 2 dengan urutan kunci berlawanan...\n");
-    thread_create("Kasir1_DL", kasir1_deadlock);
-    thread_create("Kasir2_DL", kasir2_deadlock);
+    deadlock_tids[0] = thread_create("Kasir1_DL", kasir1_deadlock);
+    deadlock_tids[1] = thread_create("Kasir2_DL", kasir2_deadlock);
 
     thread_sleep_ticks(15);
     term_set_color(14, 0); // Kuning
@@ -490,32 +503,31 @@ void cmd_test_deadlock(void) {
     term_set_color(15, 0);
 }
 
-static volatile int fix_done = 0;
-
-static void kasir_ordered_lock(void) {
-    // SOLUSI: Lock Ordering (Semua thread WAJIB kunci mutex_edc dulu, baru mutex_printer)
-    mutex_lock(&mutex_edc);
-    mutex_lock(&mutex_printer);
-    kprint("  [Kasir] Berhasil mengunci EDC -> Printer -> Transaksi selesai!\n");
-    mutex_unlock(&mutex_printer);
-    mutex_unlock(&mutex_edc);
-    fix_done++;
-}
-
 void cmd_fix_deadlock(void) {
-    // Reset mutex untuk demonstrasi solusi
+    int terminated = 0;
+
+    asm volatile("cli");
+    for (int i = 0; i < 2; i++) {
+        int tid = deadlock_tids[i];
+        if (deadlock_thread_active(i)) {
+            threads[tid].active = false;
+            set_thread_state(tid, THREAD_TERMINATED);
+            threads[tid].wait_reason = "-";
+            terminated++;
+        }
+        deadlock_tids[i] = -1;
+    }
+
     mutex_init(&mutex_edc, "mutex_edc");
     mutex_init(&mutex_printer, "mutex_printer");
-    fix_done = 0;
+    asm volatile("sti");
 
-    kprint("[SOLUSI DEADLOCK - LOCK ORDERING] Kedua kasir wajib kunci EDC dulu baru Printer...\n");
-    thread_create("Kasir1_Fix", kasir_ordered_lock);
-    thread_create("Kasir2_Fix", kasir_ordered_lock);
-
-    while (fix_done < 2) {
-        thread_yield();
+    if (terminated == 0) {
+        kprint("[INFO] Tidak ada thread kasir deadlock yang aktif untuk dihentikan.\n");
+        return;
     }
+
     term_set_color(10, 0);
-    kprint("[SUKSES] Tidak terjadi circular wait, kedua transaksi selesai lancar!\n");
+    kprint("[SUKSES] Thread Kasir_DL dihentikan dan mutex direset. Ketik 'threads' untuk cek status TERMINATED.\n");
     term_set_color(15, 0);
 }
