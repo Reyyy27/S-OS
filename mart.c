@@ -71,6 +71,8 @@ void cmd_cari_barang(const char* keyword) {
     }
     if (found == 0) {
         kprint(" -> Barang tidak ditemukan.\n");
+    } else {
+        thread_trace_crud_op("MART", "READ", keyword, 2);
     }
 }
 
@@ -110,6 +112,7 @@ bool cmd_tambah_barang(const char* nama, int harga, int stok) {
         while (curr->next != NULL) curr = curr->next;
         curr->next = baru;
     }
+    thread_trace_crud_op("MART", "CREATE", baru->nama, 4);
     return true;
 }
 
@@ -133,6 +136,7 @@ bool cmd_ubah_barang(int id, const char* nama, int harga, int stok) {
     curr->harga = harga;
     curr->stok = stok;
     kprint("[SUKSES] Data barang ID "); kprint_int(id); kprint(" berhasil diperbarui.\n");
+    thread_trace_crud_op("MART", "UPDATE", curr->nama, 3);
     return true;
 }
 
@@ -149,6 +153,9 @@ bool cmd_hapus_barang(int id) {
     Barang* prev = NULL;
     while (curr != NULL) {
         if (curr->id == id) {
+            char deleted_name[32];
+            strcpy(deleted_name, curr->nama);
+
             if (prev == NULL) head_barang = curr->next;
             else prev->next = curr->next;
 
@@ -157,6 +164,7 @@ bool cmd_hapus_barang(int id) {
             term_set_color(10, 0);
             kprint("[SUKSES] Barang ID "); kprint_int(id); kprint(" dihapus & memori dibebaskan (kfree).\n");
             term_set_color(15, 0);
+            thread_trace_crud_op("MART", "DELETE", deleted_name, 3);
             return true;
         }
         prev = curr;
@@ -191,6 +199,7 @@ void cmd_beli_barang(int id, int qty) {
                 kprint("[VFS] struk.txt diperbarui. Gunakan 'vfs_read struk.txt' untuk melihatnya.\n");
             else
                 kprint("[VFS] Gagal memperbarui struk.txt. Buat kembali dengan vfs_create.\n");
+            thread_trace_crud_op("MART", "BUY_UPD", curr->nama, 4);
             return;
         }
         curr = curr->next;
