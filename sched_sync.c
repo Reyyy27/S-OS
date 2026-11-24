@@ -513,18 +513,6 @@ void cmd_test_deadlock(void) {
 void cmd_fix_deadlock(void) {
     int terminated = 0;
 
-static void kasir_ordered_lock(void) {
-    mutex_lock(&mutex_edc);
-    mutex_lock(&mutex_printer);
-    kprint("  [Kasir] Berhasil mengunci EDC -> Printer -> Transaksi selesai!\n");
-    mutex_unlock(&mutex_printer);
-    mutex_unlock(&mutex_edc);
-    fix_done++;
-}
-
-void cmd_fix_deadlock(void) {
-    int terminated = 0;
-
     asm volatile("cli");
     for (int i = 0; i < 2; i++) {
         int tid = deadlock_tids[i];
