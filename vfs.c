@@ -49,6 +49,7 @@ bool vfs_create(const char* filename, const char* content) {
             ramdisk[i].is_used = true;
             copy_bounded(ramdisk[i].filename, MAX_FILENAME, filename);
             copy_bounded(ramdisk[i].content, MAX_FILE_SIZE, content);
+            thread_trace_crud_op("VFS", "CREATE", filename, 3);
             return true;
         }
     }
@@ -58,6 +59,7 @@ bool vfs_create(const char* filename, const char* content) {
 const char* vfs_read(const char* filename) {
     int idx = find_file(filename);
     if (idx == -1) return NULL;
+    thread_trace_crud_op("VFS", "READ", filename, 2);
     return ramdisk[idx].content;
 }
 
@@ -65,15 +67,20 @@ bool vfs_update(const char* filename, const char* new_content) {
     if (!filename || !new_content || strlen(new_content) >= MAX_FILE_SIZE) return false;
     int idx = find_file(filename);
     if (idx == -1) return false;
-    return copy_bounded(ramdisk[idx].content, MAX_FILE_SIZE, new_content);
+    bool ok = copy_bounded(ramdisk[idx].content, MAX_FILE_SIZE, new_content);
+    if (ok) thread_trace_crud_op("VFS", "UPDATE", filename, 3);
+    return ok;
 }
 
 bool vfs_delete(const char* filename) {
     int idx = find_file(filename);
     if (idx == -1) return false;
+    char deleted_name[MAX_FILENAME];
+    copy_bounded(deleted_name, MAX_FILENAME, ramdisk[idx].filename);
     ramdisk[idx].is_used = false;
     ramdisk[idx].filename[0] = '\0';
     ramdisk[idx].content[0] = '\0';
+    thread_trace_crud_op("VFS", "DELETE", deleted_name, 3);
     return true;
 }
 
