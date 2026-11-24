@@ -126,4 +126,35 @@ bool cmd_ubah_barang(int id, const char* nama, int harga, int stok);
 bool cmd_hapus_barang(int id);
 void cmd_beli_barang(int id, int qty);
 
+// ==========================================
+// 6. EKSTENSI THREAD & ROUND-ROBIN DINAMIS (QUANTUM TETAP STATIS)
+// ==========================================
+typedef struct DynThreadRecord {
+    int tid;
+    char name[32];
+    char op_detail[48];
+    ThreadState state;
+    uint32_t quantum_used;
+    uint32_t total_ticks;
+    uint32_t burst_ticks;
+    bool active;
+    struct DynThreadRecord* next;
+} DynThreadRecord;
+
+typedef struct DynRRTurnLog {
+    int tid;
+    char name[32];
+    char op_detail[48];
+    uint32_t quantum_used;
+    uint32_t remaining_ticks;
+    const char* status_str;
+    struct DynRRTurnLog* next;
+} DynRRTurnLog;
+
+int thread_create_dynamic(const char* name, const char* op_detail, uint32_t burst_ticks, void (*entry)(void));
+void thread_trace_crud_op(const char* module_tag, const char* op_name, const char* target_name, uint32_t burst_ticks);
+void rr_dynamic_record_turn(int tid, const char* name, const char* op_detail, uint32_t quantum_used, uint32_t remaining_ticks, const char* status_str);
+void cmd_threads_dynamic(void);
+void cmd_demo_rr_dynamic(void);
+
 #endif

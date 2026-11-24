@@ -28,7 +28,7 @@ static void print_help(void) {
     kprint("11. test_deadlock            : Uji deadlock (fix_dl untuk solusinya)\n");
     kprint("12. clear                    : Bersihkan layar\n");
     kprint("13. ubah <id> <nama> <hrg> <stk> : Ubah data barang (Manager only)\n");
-    kprint("14. demo_rr                  : Demo Round-Robin task A-D secara live\n");
+    kprint("14. demo_rr                  : Demo Round-Robin dinamis (quantum tetap 3 tick)\n");
     kprint("15. exit                     : Matikan SOS dan keluar dari QEMU\n");
     kprint("   Pilih angka saja; sistem akan meminta parameter jika diperlukan.\n");
     kprint("   Perintah tambahan: test_oom, fix_dl, vfs_read/create/update/del.\n");
@@ -37,12 +37,10 @@ static void print_help(void) {
 static void wait_for_start_key(void) {
     while (1) {
         char key = keyboard_getchar();
-        // Panah navigasi bukan tombol konfirmasi; tombol lain melanjutkan boot.
         if ((uint8_t)key != 0x80 && (uint8_t)key != 0x81) return;
     }
 }
 
-// Helper sederhana memecah argumen spasi
 static int parse_args(char* line, char* argv[], int max_args) {
     int argc = 0;
     char* p = line;
@@ -65,7 +63,6 @@ static void join_args(char* dest, size_t capacity, char* argv[], int first, int 
     dest[used] = '\0';
 }
 
-// Ubah angka pilihan help menjadi perintah sebelum parsing.
 static void expand_menu_number(char* line) {
     static const char* const commands[] = {
         "katalog", "cari", "beli", "login", "tambah", "hapus",
@@ -189,7 +186,6 @@ static void execute_command(char* line) {
     } else if (strcmp(argv[0], "exit") == 0) {
         kprint("Mematikan SOS...\n");
         asm volatile("cli");
-        // ACPI poweroff untuk QEMU, lalu isa-debug-exit pada target `make run`.
         asm volatile("outw %0, %1" : : "a"((uint16_t)0x2000), "Nd"((uint16_t)0x0604));
         asm volatile("outw %0, %1" : : "a"((uint16_t)0x2000), "Nd"((uint16_t)0xB004));
         asm volatile("outl %0, %1" : : "a"((uint32_t)0), "Nd"((uint16_t)0x00F4));
@@ -264,12 +260,13 @@ static void execute_command(char* line) {
         }
     } else if (strcmp(argv[0], "threads") == 0) {
         cmd_threads();
+        cmd_threads_dynamic();
     } else if (strcmp(argv[0], "test_race") == 0) {
         if (argc < 2) kprint("Penggunaan: test_race <on|off>\n");
         else if (strcmp(argv[1], "on") == 0) cmd_test_race(true);
         else cmd_test_race(false);
     } else if (strcmp(argv[0], "demo_rr") == 0) {
-        cmd_demo_round_robin();
+        cmd_demo_rr_dynamic();
     } else if (strcmp(argv[0], "test_deadlock") == 0) {
         cmd_test_deadlock();
     } else if (strcmp(argv[0], "fix_dl") == 0) {
