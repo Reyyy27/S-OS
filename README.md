@@ -39,7 +39,7 @@ make run
 
 5. **Deadlock & Penanganannya**
    - Ketik `test_deadlock` -> `Kasir1_DL` mengunci `mutex_edc` lalu menunggu `mutex_printer`, sementara `Kasir2_DL` mengunci `mutex_printer` lalu menunggu `mutex_edc`. Ketik `threads` untuk membuktikan kedua thread terblokir (`WAITING`).
-   - Ketik `fix_dl` -> Menjalankan skenario dengan *Lock Ordering* (kunci `mutex_edc` dulu baru `mutex_printer`), terbukti berjalan lancar tanpa deadlock.
+   - Ketik `fix_dl` -> Menghentikan `Kasir1_DL` dan `Kasir2_DL` yang terjebak, mereset mutex, dan menandai kedua thread `TERMINATED`. Tidak ada thread kasir baru yang dibuat.
 
 6. **Alokator Memori Dinamis (`kmalloc` & `kfree`)**
    - Ketik `meminfo` untuk melihat kapasitas awal heap (64 KB).

@@ -72,7 +72,7 @@
 | **2** | **Pengelolaan Proses & Thread** | Struktur *Thread Control Block* (`TCB`) dengan alokasi stack privat 4 KB per thread dan transisi status `NEW`, `READY`, `RUNNING`, `WAITING`, `TERMINATED`. | `threads` |
 | **3** | **Penjadwalan CPU Preemptive** | Timer hardware PIT (100 Hz) memicu `IRQ0`; demo Round-Robin memakai quantum tetap 3 tick dan total kebutuhan CPU task A-D sebesar 5, 8, 4, dan 10 tick. Histori sisa waktu ditampilkan setelah selesai. | `demo_rr` (atau pilih menu `14`) |
 | **4** | **Sinkronisasi** | Implementasi *Mutex* (`mutex_lock`, `mutex_unlock`) untuk melindungi variabel bersama `shared_stok_promo` dari akses paralel dua thread kasir. | `test_race off` (terjadi *race condition*) vs `test_race on` (data konsisten) |
-| **5** | **Deadlock** | Dua thread kasir mengunci `mutex_edc` dan `mutex_printer` secara berlawanan (*circular wait*). Solusi diterapkan menggunakan metode *Lock Ordering*. | `test_deadlock` (cek via `threads`) dan `fix_dl` (solusi) |
+| **5** | **Deadlock** | Dua thread kasir mengunci `mutex_edc` dan `mutex_printer` secara berlawanan (*circular wait*). Pemulihan menghentikan kedua thread deadlock dan mereset mutex. | `test_deadlock` (cek via `threads`) dan `fix_dl` (solusi) |
 | **6** | **Alokator Memori Dinamis** | Fungsi `kmalloc()` dan `kfree()` di atas *kernel heap* 64 KB. Mengembalikan `NULL` secara aman jika kapasitas habis (*Out of Memory*). | `meminfo`, `tambah`, `hapus`, `test_oom` |
 | **7** | **Virtual File System (VFS)** | Array struktur `RamFile` di RAM sebagai penyimpanan berkas teks virtual (default: `info_toko.txt` dan `struk.txt`). | `vfs_ls`, `vfs_create`, `vfs_read`, `vfs_update`, `vfs_del` |
 | **8** | **Proteksi & Hak Akses** | Pemisahan peran pengguna berbasis *role* (`ROLE_KASIR` vs `ROLE_MANAGER`) yang membatasi akses modifikasi inventaris dan memori. | `login kasir`, `login manager`, `tambah`, `hapus` |
@@ -151,4 +151,4 @@ typedef struct BlockHeader {
    * Jalankan `test_race off` $\rightarrow$ stok awal 1000 dipotong 500 oleh dua kasir paralel menghasilkan angka tidak konsisten ($\neq 0$).
    * Jalankan `test_race on` $\rightarrow$ hasil akhir tepat `0`.
    * Jalankan `test_deadlock` lalu ketik `threads` $\rightarrow$ terlihat `Kasir1_DL` dan `Kasir2_DL` berstatus `WAITING` saling menunggu mutex.
-   * Jalankan `fix_dl` $\rightarrow$ kedua kasir mengeksekusi transaksi hingga `TERMINATED` dengan aturan *Lock Ordering* (`mutex_edc` $\rightarrow$ `mutex_printer`).
+   * Jalankan `fix_dl` $\rightarrow$ `Kasir1_DL` dan `Kasir2_DL` dihentikan hingga `TERMINATED`; tidak ada thread kasir baru yang dibuat.
