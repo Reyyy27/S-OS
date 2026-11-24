@@ -67,7 +67,7 @@ void pit_init(uint32_t freq) {
 // THREAD MANAGEMENT & ROUND-ROBIN SCHEDULER
 // ==========================================
 #define MAX_THREADS 8
-#define RR_QUANTUM_TICKS 3
+#define RR_QUANTUM_TICKS 4
 #define RR_DEMO_TASKS 4
 #define RR_DEMO_HISTORY 32
 #define THREAD_STATE_HISTORY 12
@@ -460,6 +460,7 @@ void cmd_demo_round_robin(void) {
 // ==========================================
 static Mutex mutex_edc;
 static Mutex mutex_printer;
+static int fix_done = 0;
 static int deadlock_tids[2] = { -1, -1 };
 static const char* deadlock_thread_names[2] = { "Kasir1_DL", "Kasir2_DL" };
 
@@ -534,8 +535,14 @@ void cmd_fix_deadlock(void) {
         return;
     }
 
+    // Terapkan urutan penguncian yang konsisten untuk mencegah circular wait.
+    kasir_ordered_lock();
+
     term_set_color(10, 0);
     kprint("[SUKSES] Thread Kasir_DL dihentikan dan mutex direset. Ketik 'threads' untuk cek status TERMINATED.\n");
+    kprint("[SOLUSI] Urutan kunci EDC -> Printer berhasil diterapkan. Total demo solusi: ");
+    kprint_int(fix_done);
+    kprint("\n");
     term_set_color(15, 0);
 }
 
