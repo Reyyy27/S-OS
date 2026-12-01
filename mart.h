@@ -71,10 +71,10 @@ typedef enum {
 typedef struct {
     int tid;
     char name[24];
-    ThreadState state;
-    uint32_t esp;
+    volatile ThreadState state;
+    volatile uint32_t esp;
     uint8_t stack[4096];
-    bool active;
+    volatile bool active;
     const char* wait_reason;
 } TCB;
 

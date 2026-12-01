@@ -31,7 +31,7 @@ make run
 
 3. **Penjadwalan CPU Preemptive**
    - Menggunakan Programmable Interval Timer (PIT) IRQ0 pada frekuensi 100 Hz yang memicu *context switching* nyata di level register (`pusha`/`popa` + `iret` di `boot.asm`).
-   - Ketik `demo_rr` atau pilih menu `14` untuk menjalankan Round-Robin dengan quantum tetap 3 tick PIT. Total kebutuhan CPU task A, B, C, dan D adalah 5, 8, 4, dan 10 tick; histori giliran, sisa waktu, dan status akhir ditampilkan setelah selesai.
+   - Ketik `demo_rr` atau pilih menu `14` untuk menjalankan thread kernel nyata yang bergantian memakai CPU melalui IRQ0 PIT, dengan quantum tetap 3 tick. Setiap task menunggu satu tick timer agar transisi `WAITING` terlihat, lalu menjalankan beban CPU; kebutuhan CPU task A, B, C, dan D adalah 5, 8, 4, dan 10 tick. Histori giliran dan sisa waktu berasal dari scheduler PIT, dan `threads` tetap menampilkan status `TERMINATED` serta siklus status setelah demo selesai.
 
 4. **Sinkronisasi (Race Condition vs Mutex)**
    - Ketik `test_race off` -> Dua thread kasir memotong stok 1000 secara paralel **tanpa mutex**. Hasil akhir tidak akan 0 (terbukti terjadi *race condition*).

@@ -28,7 +28,7 @@ static void print_help(void) {
     kprint("11. test_deadlock            : Uji deadlock (fix_dl untuk solusinya)\n");
     kprint("12. clear                    : Bersihkan layar\n");
     kprint("13. ubah <id> <nama> <hrg> <stk> : Ubah data barang (Manager only)\n");
-    kprint("14. demo_rr                  : Demo Round-Robin dinamis (quantum tetap 3 tick)\n");
+    kprint("14. demo_rr                  : Demo Round-Robin kernel (quantum tetap 3 tick)\n");
     kprint("15. exit                     : Matikan SOS dan keluar dari QEMU\n");
     kprint("   Pilih angka saja; sistem akan meminta parameter jika diperlukan.\n");
     kprint("   Perintah tambahan: test_oom, fix_dl, vfs_read/create/update/del.\n");
@@ -266,7 +266,7 @@ static void execute_command(char* line) {
         else if (strcmp(argv[1], "on") == 0) cmd_test_race(true);
         else cmd_test_race(false);
     } else if (strcmp(argv[0], "demo_rr") == 0) {
-        cmd_demo_rr_dynamic();
+        cmd_demo_round_robin();
     } else if (strcmp(argv[0], "test_deadlock") == 0) {
         cmd_test_deadlock();
     } else if (strcmp(argv[0], "fix_dl") == 0) {

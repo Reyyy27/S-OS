@@ -67,23 +67,25 @@ void pit_init(uint32_t freq) {
 // THREAD MANAGEMENT & ROUND-ROBIN SCHEDULER
 // ==========================================
 #define MAX_THREADS 8
-#define RR_QUANTUM_TICKS 4
+#define RR_QUANTUM_TICKS 3
 #define RR_DEMO_TASKS 4
 #define RR_DEMO_HISTORY 32
-#define THREAD_STATE_HISTORY 12
+#define THREAD_STATE_HISTORY 16
 static TCB threads[MAX_THREADS];
-static ThreadState state_history[MAX_THREADS][THREAD_STATE_HISTORY];
-static uint8_t state_history_count[MAX_THREADS];
-static int current_tid = 0;
+static volatile ThreadState state_history[MAX_THREADS][THREAD_STATE_HISTORY];
+static volatile uint8_t state_history_count[MAX_THREADS];
+static volatile uint32_t thread_wake_ticks[MAX_THREADS];
+static const char timer_wait_reason[] = "timer";
+static volatile int current_tid = 0;
 static volatile uint32_t system_ticks = 0;
 static uint32_t quantum_ticks = 0;
-static bool rr_demo_active = false;
+static volatile bool rr_demo_active = false;
 static volatile int rr_demo_finished;
-static int rr_demo_tids[RR_DEMO_TASKS];
+static volatile int rr_demo_tids[RR_DEMO_TASKS];
 static volatile uint32_t rr_task_ticks[MAX_THREADS];
-static uint32_t rr_history_tid[RR_DEMO_HISTORY];
-static uint32_t rr_history_quantum[RR_DEMO_HISTORY];
-static uint32_t rr_history_count = 0;
+static volatile uint32_t rr_history_tid[RR_DEMO_HISTORY];
+static volatile uint32_t rr_history_quantum[RR_DEMO_HISTORY];
+static volatile uint32_t rr_history_count = 0;
 static uint32_t rr_dynamic_bursts[RR_DEMO_TASKS] = { 5, 8, 4, 10 };
 
 static int rr_demo_index(int tid) {
@@ -130,6 +132,8 @@ void scheduler_init(void) {
         threads[i].active = false;
         threads[i].state = THREAD_TERMINATED;
         state_history_count[i] = 0;
+        thread_wake_ticks[i] = 0;
+        threads[i].name[0] = '\0';
         threads[i].wait_reason = "-";
     }
     threads[0].tid = 0;
@@ -158,6 +162,7 @@ int thread_create(const char* name, void (*entry)(void)) {
     threads[slot].tid = slot;
     strcpy(threads[slot].name, name);
     state_history_count[slot] = 0;
+    thread_wake_ticks[slot] = 0;
     set_thread_state(slot, THREAD_NEW);
     threads[slot].wait_reason = "-";
 
@@ -199,10 +204,26 @@ static uint32_t schedule_next(uint32_t old_esp) {
     return threads[current_tid].esp;
 }
 
-// IRQ0: satu tick PIT = 10 ms. Thread diberi quantum tetap 3 tick (30 ms).
+static void wake_sleeping_threads(void) {
+    for (int i = 1; i < MAX_THREADS; i++) {
+        if (threads[i].active && threads[i].state == THREAD_WAITING &&
+            threads[i].wait_reason == timer_wait_reason &&
+            (int32_t)(system_ticks - thread_wake_ticks[i]) >= 0) {
+            set_thread_state(i, THREAD_READY);
+            threads[i].wait_reason = "-";
+        }
+    }
+}
+
+// IRQ0: satu tick PIT = 10 ms. Quantum tetap 3 tick (30 ms).
 uint32_t timer_handler_c(uint32_t old_esp) {
     system_ticks++;
     outb(0x20, 0x20);
+    wake_sleeping_threads();
+
+    if (!threads[current_tid].active || threads[current_tid].state != THREAD_RUNNING) {
+        return schedule_next(old_esp);
+    }
 
     int demo_index = rr_demo_active ? rr_demo_index(current_tid) : -1;
     uint32_t quantum_limit = RR_QUANTUM_TICKS;
@@ -240,13 +261,16 @@ void thread_yield(void) {
 void thread_sleep_ticks(int ticks) {
     uint32_t eflags;
     asm volatile("pushfl; popl %0" : "=r"(eflags));
-    if ((eflags & 0x200) == 0) {
+    if ((eflags & 0x200) == 0 || ticks <= 0 || current_tid == 0) {
         return;
     }
-    uint32_t target = system_ticks + (uint32_t)ticks;
-    while (system_ticks < target) {
-        thread_yield();
-    }
+
+    asm volatile("cli");
+    thread_wake_ticks[current_tid] = system_ticks + (uint32_t)ticks;
+    threads[current_tid].wait_reason = timer_wait_reason;
+    set_thread_state(current_tid, THREAD_WAITING);
+    asm volatile("sti");
+    thread_yield();
 }
 
 static const char* state_to_str(ThreadState s) {
@@ -265,7 +289,7 @@ void cmd_threads(void) {
     kprint("TID | NAMA THREAD          | STATUS     | KETERANGAN\n");
     kprint("----+----------------------+------------+--------------------\n");
     for (int i = 0; i < MAX_THREADS; i++) {
-        if (threads[i].active || (threads[i].name[0] != '\0' && threads[i].state != THREAD_TERMINATED)) {
+        if (threads[i].name[0] != '\0') {
             kprint(" "); kprint_int(threads[i].tid); kprint("  | ");
             kprint(threads[i].name);
             int pad = 20 - (int)strlen(threads[i].name);
@@ -388,14 +412,13 @@ void cmd_test_race(bool use_mutex) {
 }
 
 // ==========================================
-// DEMO ROUND-ROBIN TERLIHAT DI LAYAR
+// DEMO ROUND-ROBIN PREEMPTIVE DENGAN THREAD KERNEL
 // ==========================================
-static volatile int rr_demo_stop;
-
 static void rr_demo_worker(void) {
-    volatile uint32_t work = 0;
-    while (!rr_demo_stop) work++;
-    rr_demo_finished++;
+    thread_sleep_ticks(1);
+    while (1) {
+        asm volatile("nop");
+    }
 }
 
 static void rr_task_a(void) { rr_demo_worker(); }
@@ -408,7 +431,6 @@ void cmd_demo_round_robin(void) {
     static const char* labels[] = { "A", "B", "C", "D" };
     static void (*entries[])(void) = { rr_task_a, rr_task_b, rr_task_c, rr_task_d };
     int created = 0;
-    rr_demo_stop = 0;
     rr_demo_finished = 0;
     rr_demo_active = false;
     rr_history_count = 0;
@@ -417,18 +439,26 @@ void cmd_demo_round_robin(void) {
     }
     for (int i = 0; i < RR_DEMO_TASKS; i++) rr_demo_tids[i] = -1;
 
-    kprint("[DEMO ROUND-ROBIN] Quantum tetap 3 tick; kebutuhan CPU: A=5, B=8, C=4, D=10 tick.\n");
+    kprint("[DEMO ROUND-ROBIN] Thread kernel berjalan dengan PIT; quantum 3 tick, kebutuhan CPU: A=5, B=8, C=4, D=10 tick.\n");
     for (int i = 0; i < 4; i++) {
         int tid = thread_create(names[i], entries[i]);
         if (tid < 0) {
-            rr_demo_stop = 1;
-            kprint("[DEMO] Slot thread tidak cukup; menghentikan task yang sudah dibuat.\n");
-            break;
+            asm volatile("cli");
+            rr_demo_active = false;
+            for (int j = 0; j < created; j++) {
+                int task_tid = rr_demo_tids[j];
+                threads[task_tid].active = false;
+                set_thread_state(task_tid, THREAD_TERMINATED);
+                threads[task_tid].wait_reason = "-";
+            }
+            asm volatile("sti");
+            kprint("[DEMO] Slot thread tidak cukup; task yang sudah dibuat dihentikan.\n");
+            return;
         }
         rr_demo_tids[i] = tid;
         created++;
     }
-    if (created == RR_DEMO_TASKS) rr_demo_active = true;
+    rr_demo_active = true;
     while (rr_demo_finished < created) thread_yield();
     rr_demo_active = false;
 
@@ -451,7 +481,7 @@ void cmd_demo_round_robin(void) {
             kprint(remaining[task] == 0 ? "TERMINATED\n" : "READY\n");
         }
     }
-    kprint("Quantum maksimum setiap giliran 3 tick (30 ms); task selesai saat sisa CPU 0.\n");
+    kprint("Quantum maksimum setiap giliran 3 tick (30 ms); task dijadwalkan oleh PIT hingga selesai.\n");
     kprint("[DEMO] Selesai.\n");
 }
 
