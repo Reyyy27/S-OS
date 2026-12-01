@@ -23,6 +23,8 @@ extern void idt_load(uint32_t);
 extern void irq0_stub(void);
 extern void isr80_stub(void);
 
+static void dyn_reserve_rr_logs(void);
+
 static void idt_set_gate(uint8_t num, uint32_t base, uint16_t sel, uint8_t flags) {
     idt[num].base_lo = (base & 0xFFFF);
     idt[num].base_hi = (base >> 16) & 0xFFFF;
@@ -139,6 +141,7 @@ void scheduler_init(void) {
     threads[0].wait_reason = "-";
     current_tid = 0;
     quantum_ticks = 0;
+    dyn_reserve_rr_logs();
 }
 
 int thread_create(const char* name, void (*entry)(void)) {
@@ -513,18 +516,6 @@ void cmd_test_deadlock(void) {
 void cmd_fix_deadlock(void) {
     int terminated = 0;
 
-static void kasir_ordered_lock(void) {
-    mutex_lock(&mutex_edc);
-    mutex_lock(&mutex_printer);
-    kprint("  [Kasir] Berhasil mengunci EDC -> Printer -> Transaksi selesai!\n");
-    mutex_unlock(&mutex_printer);
-    mutex_unlock(&mutex_edc);
-    fix_done++;
-}
-
-void cmd_fix_deadlock(void) {
-    int terminated = 0;
-
     asm volatile("cli");
     for (int i = 0; i < 2; i++) {
         int tid = deadlock_tids[i];
@@ -559,6 +550,9 @@ void cmd_fix_deadlock(void) {
 
 static DynThreadRecord* dyn_thread_head = NULL;
 static DynRRTurnLog* dyn_rr_log_head = NULL;
+static DynRRTurnLog* dyn_rr_log_pool = NULL;
+static size_t dyn_rr_log_count = 0;
+static size_t dyn_rr_log_pool_count = 0;
 static int dyn_next_tid = 1;
 static volatile uint32_t dyn_active_burst = 0;
 static volatile int dyn_current_tid = -1;
@@ -567,18 +561,13 @@ static char dyn_current_detail[48];
 static volatile bool dyn_trace_active = false;
 static bool dyn_boot_phase = true;
 
-static void dyn_prune_rr_logs(size_t max_keep) {
-    size_t count = 0;
-    DynRRTurnLog* p = dyn_rr_log_head;
-    while (p) {
-        count++;
-        p = p->next;
-    }
-    while (count > max_keep && dyn_rr_log_head) {
-        DynRRTurnLog* old = dyn_rr_log_head;
-        dyn_rr_log_head = old->next;
-        kfree(old);
-        count--;
+static void dyn_reserve_rr_logs(void) {
+    while (dyn_rr_log_count + dyn_rr_log_pool_count < MAX_DYN_RR_LOGS) {
+        DynRRTurnLog* node = (DynRRTurnLog*)kmalloc(sizeof(DynRRTurnLog));
+        if (!node) return;
+        node->next = dyn_rr_log_pool;
+        dyn_rr_log_pool = node;
+        dyn_rr_log_pool_count++;
     }
 }
 
@@ -605,7 +594,22 @@ static void dyn_prune_to_limit(size_t max_keep) {
 
 static void dyn_append_rr_log(int tid, const char* name, const char* detail,
                               uint32_t q_used, uint32_t rem_ticks, const char* st_str) {
-    DynRRTurnLog* node = (DynRRTurnLog*)kmalloc(sizeof(DynRRTurnLog));
+    DynRRTurnLog* node = NULL;
+    bool reused_oldest = false;
+
+    if (dyn_rr_log_pool) {
+        node = dyn_rr_log_pool;
+        dyn_rr_log_pool = node->next;
+        dyn_rr_log_pool_count--;
+    } else if (dyn_rr_log_count >= MAX_DYN_RR_LOGS && dyn_rr_log_head) {
+        // Histori penuh: ambil ulang node terlama tanpa alokasi heap baru.
+        node = dyn_rr_log_head;
+        dyn_rr_log_head = node->next;
+        dyn_rr_log_count--;
+        reused_oldest = true;
+    } else {
+        node = (DynRRTurnLog*)kmalloc(sizeof(DynRRTurnLog));
+    }
     if (!node) return;
     node->tid = tid;
     strcpy(node->name, name);
@@ -622,7 +626,7 @@ static void dyn_append_rr_log(int tid, const char* name, const char* detail,
         while (p->next) p = p->next;
         p->next = node;
     }
-    dyn_prune_rr_logs(MAX_DYN_RR_LOGS);
+    if (!reused_oldest) dyn_rr_log_count++;
 }
 
 void rr_dynamic_record_turn(int tid, const char* name, const char* op_detail,
