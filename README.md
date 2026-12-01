@@ -27,11 +27,12 @@ make run
    - Untuk melihat efek transaksi: jalankan `katalog`, `beli 1 2`, lalu `katalog` lagi. Output transaksi menampilkan stok sebelum/sesudah dan status struk VFS.
 
 2. **Pengelolaan Proses & Thread**
-   - Ketik `threads` untuk menampilkan tabel Kernel Thread dan histori siklus status per TID (`NEW`, `READY`, `RUNNING`, `WAITING`, `TERMINATED`). `WAITING` tercatat jika thread benar-benar terblokir, misalnya saat `test_deadlock`.
+   - Ketik `threads` untuk melihat TID unik, nama, jenis pekerjaan, status, tick CPU, hasil pekerjaan, dan transisi status kernel. Histori `TERMINATED` disimpan dalam ring buffer tetap 16 entri; slot TCB dapat digunakan kembali tanpa mengulang TID.
+   - Operasi katalog/pencarian, tambah, ubah, hapus, dan beli dijalankan oleh thread kernel berkonteks pada scheduler utama. Kapasitas user thread maksimum 7 (di luar shell); jika penuh, operasi ditolak dengan pesan jelas dan inventaris tidak diubah. Job memakai konteks TCB berukuran tetap, bukan alokasi heap.
 
 3. **Penjadwalan CPU Preemptive**
    - Menggunakan Programmable Interval Timer (PIT) IRQ0 pada frekuensi 100 Hz yang memicu *context switching* nyata di level register (`pusha`/`popa` + `iret` di `boot.asm`).
-   - Ketik `demo_rr` atau pilih menu `14` untuk menjalankan thread kernel nyata yang bergantian memakai CPU melalui IRQ0 PIT, dengan quantum tetap 3 tick. Setiap task menunggu satu tick timer agar transisi `WAITING` terlihat, lalu menjalankan beban CPU; kebutuhan CPU task A, B, C, dan D adalah 5, 8, 4, dan 10 tick. Histori giliran dan sisa waktu berasal dari scheduler PIT, dan `threads` tetap menampilkan status `TERMINATED` serta siklus status setelah demo selesai.
+   - Jalankan `demo_rr 3 5 8 4` untuk membuat 3 task kernel bernama dinamis dengan kebutuhan CPU 5, 8, dan 4 tick. Jumlah task harus sesuai slot yang tersedia (maksimum 7); setiap beban valid 1–200 tick. Quantum tetap 3 tick dan sisa CPU/histori giliran dicatat langsung dari PIT.
 
 4. **Sinkronisasi (Race Condition vs Mutex)**
    - Ketik `test_race off` -> Dua thread kasir memotong stok 1000 secara paralel **tanpa mutex**. Hasil akhir tidak akan 0 (terbukti terjadi *race condition*).

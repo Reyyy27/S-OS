@@ -68,14 +68,28 @@ typedef enum {
     THREAD_TERMINATED
 } ThreadState;
 
+#define THREAD_MAX_THREADS 8
+#define THREAD_CONTEXT_SIZE 64
+#define RR_MAX_BURST_TICKS 200
+
+typedef int (*ThreadContextEntry)(void* context);
+
 typedef struct {
     int tid;
     char name[24];
+    char job_type[16];
     volatile ThreadState state;
     volatile uint32_t esp;
     uint8_t stack[4096];
     volatile bool active;
     const char* wait_reason;
+    volatile uint32_t cpu_ticks;
+    uint32_t cpu_budget;
+    ThreadContextEntry context_entry;
+    uint32_t context_size;
+    uint32_t context_words[THREAD_CONTEXT_SIZE / sizeof(uint32_t)];
+    int result_code;
+    bool has_result;
 } TCB;
 
 typedef struct {
@@ -88,6 +102,11 @@ void idt_init(void);
 void pit_init(uint32_t freq);
 void scheduler_init(void);
 int thread_create(const char* name, void (*entry)(void));
+int thread_create_with_context(const char* name, const char* job_type,
+                               ThreadContextEntry entry, const void* context, size_t context_size);
+int thread_create_cpu_task(const char* name, uint32_t cpu_budget);
+bool thread_join(int tid, void* context_out, size_t context_size);
+int thread_available_slots(void);
 void thread_yield(void);
 void thread_sleep_ticks(int ticks);
 void cmd_threads(void);
@@ -97,7 +116,7 @@ void mutex_lock(Mutex* m);
 void mutex_unlock(Mutex* m);
 
 void cmd_test_race(bool use_mutex);
-void cmd_demo_round_robin(void);
+void cmd_demo_round_robin(int task_count, const uint32_t* cpu_budgets);
 void cmd_test_deadlock(void);
 void cmd_fix_deadlock(void);
 
@@ -125,36 +144,5 @@ bool cmd_tambah_barang(const char* nama, int harga, int stok);
 bool cmd_ubah_barang(int id, const char* nama, int harga, int stok);
 bool cmd_hapus_barang(int id);
 void cmd_beli_barang(int id, int qty);
-
-// ==========================================
-// 6. EKSTENSI THREAD & ROUND-ROBIN DINAMIS (QUANTUM TETAP STATIS)
-// ==========================================
-typedef struct DynThreadRecord {
-    int tid;
-    char name[32];
-    char op_detail[48];
-    ThreadState state;
-    uint32_t quantum_used;
-    uint32_t total_ticks;
-    uint32_t burst_ticks;
-    bool active;
-    struct DynThreadRecord* next;
-} DynThreadRecord;
-
-typedef struct DynRRTurnLog {
-    int tid;
-    char name[32];
-    char op_detail[48];
-    uint32_t quantum_used;
-    uint32_t remaining_ticks;
-    const char* status_str;
-    struct DynRRTurnLog* next;
-} DynRRTurnLog;
-
-int thread_create_dynamic(const char* name, const char* op_detail, uint32_t burst_ticks, void (*entry)(void));
-void thread_trace_crud_op(const char* module_tag, const char* op_name, const char* target_name, uint32_t burst_ticks);
-void rr_dynamic_record_turn(int tid, const char* name, const char* op_detail, uint32_t quantum_used, uint32_t remaining_ticks, const char* status_str);
-void cmd_threads_dynamic(void);
-void cmd_demo_rr_dynamic(void);
 
 #endif

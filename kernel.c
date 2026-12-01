@@ -28,7 +28,7 @@ static void print_help(void) {
     kprint("11. test_deadlock            : Uji deadlock (fix_dl untuk solusinya)\n");
     kprint("12. clear                    : Bersihkan layar\n");
     kprint("13. ubah <id> <nama> <hrg> <stk> : Ubah data barang (Manager only)\n");
-    kprint("14. demo_rr                  : Demo Round-Robin kernel (quantum tetap 3 tick)\n");
+    kprint("14. demo_rr <n> <tick...>   : Jalankan n task kernel via PIT (1-200 tick/task)\n");
     kprint("15. exit                     : Matikan SOS dan keluar dari QEMU\n");
     kprint("   Pilih angka saja; sistem akan meminta parameter jika diperlukan.\n");
     kprint("   Perintah tambahan: test_oom, fix_dl, vfs_read/create/update/del.\n");
@@ -171,6 +171,9 @@ static void prompt_menu_arguments(char* line, size_t capacity) {
     } else if (strcmp(line, "13") == 0) {
         read_input_line("ID nama harga stok: ", line, capacity);
         if (line[0]) prepend_command(line, capacity, "ubah");
+    } else if (strcmp(line, "14") == 0) {
+        read_input_line("Jumlah task dan kebutuhan CPU tick (contoh: 3 5 8 4): ", line, capacity);
+        if (line[0]) prepend_command(line, capacity, "demo_rr");
     }
 }
 
@@ -260,13 +263,36 @@ static void execute_command(char* line) {
         }
     } else if (strcmp(argv[0], "threads") == 0) {
         cmd_threads();
-        cmd_threads_dynamic();
     } else if (strcmp(argv[0], "test_race") == 0) {
         if (argc < 2) kprint("Penggunaan: test_race <on|off>\n");
         else if (strcmp(argv[1], "on") == 0) cmd_test_race(true);
         else cmd_test_race(false);
     } else if (strcmp(argv[0], "demo_rr") == 0) {
-        cmd_demo_round_robin();
+        int task_count;
+        if (argc < 3 || !parse_nonnegative_int(argv[1], &task_count) ||
+            task_count < 1 || task_count >= THREAD_MAX_THREADS ||
+            argc != task_count + 2) {
+            kprint("Penggunaan: demo_rr <jumlah_task 1-7> <tick_task1> ... <tick_taskN>\n");
+        } else {
+            uint32_t cpu_budgets[THREAD_MAX_THREADS - 1];
+            bool valid_budgets = true;
+            for (int i = 0; i < task_count; i++) {
+                int budget;
+                if (!parse_nonnegative_int(argv[i + 2], &budget) ||
+                    budget < 1 || budget > RR_MAX_BURST_TICKS) {
+                    valid_budgets = false;
+                    break;
+                }
+                cpu_budgets[i] = (uint32_t)budget;
+            }
+            if (!valid_budgets) {
+                kprint("[DEMO] Setiap beban CPU harus berupa 1-");
+                kprint_int(RR_MAX_BURST_TICKS);
+                kprint(" tick.\n");
+            } else {
+                cmd_demo_round_robin(task_count, cpu_budgets);
+            }
+        }
     } else if (strcmp(argv[0], "test_deadlock") == 0) {
         cmd_test_deadlock();
     } else if (strcmp(argv[0], "fix_dl") == 0) {
@@ -279,12 +305,12 @@ static void execute_command(char* line) {
 void kernel_main(void) {
     term_init();
     mm_init();
-    vfs_init();
     idt_init();
     scheduler_init();
     pit_init(100); // 100 Hz timer interrupt (10ms time slice)
     asm volatile("sti"); // Aktifkan hardware interrupts
 
+    vfs_init();
     mart_init();
     print_banner();
     wait_for_start_key();
