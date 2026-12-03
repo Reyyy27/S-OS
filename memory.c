@@ -77,6 +77,22 @@ size_t mm_used_bytes(void) {
     return used;
 }
 
+// Satu baris tabel memori: label + angka (opsional diberi satuan " bytes").
+static void mem_row(const char* label, int value, bool with_unit, const int* w) {
+    char buf[24];
+    int n = 0;
+    char tmp[12]; int t = 0;
+    unsigned int v = value < 0 ? 0u : (unsigned int)value;
+    if (v == 0) tmp[t++] = '0';
+    while (v > 0) { tmp[t++] = (char)('0' + v % 10); v /= 10; }
+    while (t > 0) buf[n++] = tmp[--t];
+    if (with_unit) { const char* u = " bytes"; while (*u) buf[n++] = *u++; }
+    buf[n] = '\0';
+    tbl_cell(label, w[0], false);
+    tbl_cell(buf, w[1], true);
+    tbl_end();
+}
+
 void cmd_meminfo(void) {
     size_t used = mm_used_bytes();
     size_t free_mem = 0;
@@ -89,11 +105,16 @@ void cmd_meminfo(void) {
         curr = curr->next;
     }
 
+    static const int MW[2] = { 18, 14 };
     kprint("=== STATUS MEMORI KERNEL (HEAP 64 KB) ===\n");
-    kprint("Total Kapasitas : "); kprint_int(HEAP_SIZE); kprint(" bytes\n");
-    kprint("Payload Terpakai: "); kprint_int((int)used); kprint(" bytes\n");
-    kprint("Memori Tersedia : "); kprint_int((int)free_mem); kprint(" bytes\n");
-    kprint("Jumlah Blok     : "); kprint_int(blocks); kprint("\n");
+    tbl_border(MW, 2);
+    tbl_cell("KETERANGAN", MW[0], false); tbl_cell("NILAI", MW[1], true); tbl_end();
+    tbl_border(MW, 2);
+    mem_row("Total Kapasitas", HEAP_SIZE, true, MW);
+    mem_row("Payload Terpakai", (int)used, true, MW);
+    mem_row("Memori Tersedia", (int)free_mem, true, MW);
+    mem_row("Jumlah Blok", blocks, false, MW);
+    tbl_border(MW, 2);
 }
 
 void cmd_test_oom(void) {

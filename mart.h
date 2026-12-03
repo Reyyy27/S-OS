@@ -26,6 +26,12 @@ void kprint(const char* str);
 void kprint_int(int num);
 void kprint_hex(uint32_t num);
 char keyboard_getchar(void);
+
+// Helper tabel ASCII: tbl_border -> (tbl_cell ... tbl_end) per baris -> tbl_border
+void tbl_border(const int* widths, int cols);
+void tbl_cell(const char* text, int width, bool right);
+void tbl_cell_int(int value, int width);
+void tbl_end(void);
 char ascii_to_lower(char c);
 
 // String utilities (freestanding)
@@ -68,9 +74,8 @@ typedef enum {
     THREAD_TERMINATED
 } ThreadState;
 
-#define THREAD_MAX_THREADS 8
+#define THREAD_MAX_THREADS 12
 #define THREAD_CONTEXT_SIZE 64
-#define RR_MAX_BURST_TICKS 200
 
 typedef int (*ThreadContextEntry)(void* context);
 
@@ -84,7 +89,8 @@ typedef struct {
     volatile bool active;
     const char* wait_reason;
     volatile uint32_t cpu_ticks;
-    uint32_t cpu_budget;
+    volatile uint32_t turns;     // berapa kali dapat giliran CPU
+    volatile uint32_t preempts;  // berapa kali di-preempt oleh PIT (kuantum habis)
     ThreadContextEntry context_entry;
     uint32_t context_size;
     uint32_t context_words[THREAD_CONTEXT_SIZE / sizeof(uint32_t)];
@@ -104,7 +110,6 @@ void scheduler_init(void);
 int thread_create(const char* name, void (*entry)(void));
 int thread_create_with_context(const char* name, const char* job_type,
                                ThreadContextEntry entry, const void* context, size_t context_size);
-int thread_create_cpu_task(const char* name, uint32_t cpu_budget);
 bool thread_join(int tid, void* context_out, size_t context_size);
 int thread_available_slots(void);
 void thread_yield(void);
@@ -115,8 +120,9 @@ void mutex_init(Mutex* m, const char* name);
 void mutex_lock(Mutex* m);
 void mutex_unlock(Mutex* m);
 
-void cmd_test_race(bool use_mutex);
-void cmd_demo_round_robin(int task_count, const uint32_t* cpu_budgets);
+void cmd_rr(const char* a, const char* b, const char* c); // rr | rr <A> <B> <C> | rr help
+void cmd_demo_thread(void);         // demo siklus hidup thread NEW..TERMINATED
+void cmd_race(const char* mode);    // race | race off | race on
 void cmd_test_deadlock(void);
 void cmd_fix_deadlock(void);
 

@@ -66,43 +66,97 @@ void pit_init(uint32_t freq) {
 // ==========================================
 // THREAD MANAGEMENT & ROUND-ROBIN SCHEDULER
 // ==========================================
-#define RR_QUANTUM_TICKS 3
-#define THREAD_STATE_HISTORY 160
-#define THREAD_COMPLETED_HISTORY 16
-#define RR_TURN_HISTORY 512
+#define RR_QUANTUM_TICKS 3          // 3 tick x 10 ms = 30 ms per giliran
+#define THREAD_STATE_HISTORY 64
+#define THREAD_TABLE_ROWS 5            // tabel "threads" paling banyak 5 baris
+#define THREAD_COMPLETED_HISTORY THREAD_TABLE_ROWS   // thread TERMINATED terlama ditimpa yang baru
+#define RR_TRACE_MAX 96
+#define RR_TASK_COUNT 3             // Task A, B, C
+
 static TCB threads[THREAD_MAX_THREADS];
 static volatile ThreadState state_history[THREAD_MAX_THREADS][THREAD_STATE_HISTORY];
+static volatile uint32_t    state_history_tick[THREAD_MAX_THREADS][THREAD_STATE_HISTORY];
+static const char*          state_history_note[THREAD_MAX_THREADS][THREAD_STATE_HISTORY];
 static volatile uint8_t state_history_count[THREAD_MAX_THREADS];
 static volatile uint32_t thread_wake_ticks[THREAD_MAX_THREADS];
 static const char timer_wait_reason[] = "timer";
 static volatile int current_slot = 0;
 static volatile uint32_t system_ticks = 0;
 static uint32_t quantum_ticks = 0;
+static const char* pending_note = NULL;
+
+// Estimasi jumlah siklus CPU (TSC) per 1 tick PIT. Dipakai demo race condition
+// agar "jendela" baca-ubah-tulis sebanding dengan kecepatan CPU mesin.
+static volatile uint32_t tsc_per_tick = 2000000;
+static uint32_t last_tsc = 0;
+
+static inline uint32_t rdtsc32(void) {
+    uint32_t lo;
+    asm volatile("rdtsc" : "=a"(lo) : : "edx");
+    return lo;
+}
+
 typedef struct {
     int tid;
     char name[24];
     char job_type[16];
     ThreadState state;
     uint32_t cpu_ticks;
+    uint32_t turns;
     int result_code;
     bool has_result;
     ThreadState states[THREAD_STATE_HISTORY];
+    uint32_t ticks[THREAD_STATE_HISTORY];
+    const char* notes[THREAD_STATE_HISTORY];
     uint8_t state_count;
 } ThreadHistoryRecord;
 
+// Alasan sebuah giliran CPU berakhir (dicatat scheduler untuk Task A-C)
+#define RR_END_PREEMPT 0   // quantum habis, dipaksa keluar oleh IRQ0 PIT
+#define RR_END_DONE    1   // burst terpenuhi, thread_exit -> TERMINATED
+#define RR_END_OTHER   2   // yield / menunggu (tidak dipakai Task A-C)
+
 typedef struct {
+    uint32_t start;    // tick saat task mulai mendapat CPU
+    uint32_t tick;     // tick saat giliran berakhir
     int tid;
-    uint32_t slice_ticks;
-    uint32_t remaining_ticks;
-} RRTurnRecord;
+    uint32_t ran;      // jumlah tick CPU yang dipakai pada giliran ini
+    uint8_t reason;
+} RRTraceRecord;
 
 static ThreadHistoryRecord completed_history[THREAD_COMPLETED_HISTORY];
 static volatile uint32_t completed_history_next = 0;
 static volatile uint32_t completed_history_count = 0;
-static volatile RRTurnRecord rr_turn_history[RR_TURN_HISTORY];
-static volatile uint32_t rr_turn_count = 0;
-static volatile bool rr_turn_overflow = false;
+static RRTraceRecord rr_trace_buf[RR_TRACE_MAX];
+static volatile uint32_t rr_trace_count = 0;
+static volatile bool rr_trace_on = false;
 static uint32_t next_tid = 1;
+
+// Identitas Task A-C (dipakai scheduler untuk merekam trace & oleh tampilan warna).
+// Warna VGA: A = cyan terang (11), B = kuning (14), C = magenta terang (13).
+static const uint8_t rr_colors[RR_TASK_COUNT]  = { 11, 14, 13 };
+static const char    rr_letters[RR_TASK_COUNT] = { 'A', 'B', 'C' };
+static int rr_tids[RR_TASK_COUNT] = { -1, -1, -1 };
+static uint32_t turn_start_tick = 0;
+static volatile uint32_t rr_burst[RR_TASK_COUNT];   // jatah tick tiap task A-C
+
+static int rr_index_of_tid(int tid) {
+    if (tid <= 0) return -1;
+    for (int i = 0; i < RR_TASK_COUNT; i++) {
+        if (rr_tids[i] == tid) return i;
+    }
+    return -1;
+}
+
+// Warna baris 'threads' berdasarkan job_type (RR_A / RR_B / RR_C); 0 = warna biasa.
+static uint8_t rr_color_by_job(const char* job_type) {
+    if (job_type[0] == 'R' && job_type[1] == 'R' && job_type[2] == '_') {
+        for (int i = 0; i < RR_TASK_COUNT; i++) {
+            if (job_type[3] == rr_letters[i] && job_type[4] == '\0') return rr_colors[i];
+        }
+    }
+    return 0;
+}
 
 static uint32_t irq_save_disable(void) {
     uint32_t flags;
@@ -137,29 +191,44 @@ static void archive_thread_slot(int slot) {
     copy_thread_text(record->job_type, sizeof(record->job_type), threads[slot].job_type);
     record->state = THREAD_TERMINATED;
     record->cpu_ticks = threads[slot].cpu_ticks;
+    record->turns = threads[slot].turns;
     record->result_code = threads[slot].result_code;
     record->has_result = threads[slot].has_result;
     record->state_count = state_history_count[slot];
     for (int i = 0; i < record->state_count; i++) {
         record->states[i] = state_history[slot][i];
+        record->ticks[i]  = state_history_tick[slot][i];
+        record->notes[i]  = state_history_note[slot][i];
     }
     completed_history_next = (index + 1) % THREAD_COMPLETED_HISTORY;
     if (completed_history_count < THREAD_COMPLETED_HISTORY) completed_history_count++;
 }
 
-static void set_thread_state(int slot, ThreadState state) {
+// Catat perubahan status + waktu (tick) + alasan. Dipanggil hanya saat interrupt nonaktif.
+static void set_thread_state_note(int slot, ThreadState state, const char* note) {
     if (slot < 0 || slot >= THREAD_MAX_THREADS) return;
     if (threads[slot].state == state) return;
 
     if (state_history_count[slot] >= THREAD_STATE_HISTORY) {
         for (int i = 1; i < THREAD_STATE_HISTORY; i++) {
-            state_history[slot][i - 1] = state_history[slot][i];
+            state_history[slot][i - 1]      = state_history[slot][i];
+            state_history_tick[slot][i - 1] = state_history_tick[slot][i];
+            state_history_note[slot][i - 1] = state_history_note[slot][i];
         }
         state_history_count[slot] = THREAD_STATE_HISTORY - 1;
     }
-    state_history[slot][state_history_count[slot]++] = state;
+    uint8_t idx = state_history_count[slot]++;
+    state_history[slot][idx]      = state;
+    state_history_tick[slot][idx] = system_ticks;
+    state_history_note[slot][idx] = note;
     threads[slot].state = state;
     if (state == THREAD_TERMINATED) archive_thread_slot(slot);
+}
+
+static void set_thread_state(int slot, ThreadState state) {
+    const char* note = NULL;
+    if (state == THREAD_WAITING) note = threads[slot].wait_reason;
+    set_thread_state_note(slot, state, note);
 }
 
 static void thread_exit(void) {
@@ -177,11 +246,6 @@ static void thread_context_worker(void) {
     }
 }
 
-static void rr_cpu_worker(void) {
-    thread_sleep_ticks(1);
-    while (1) asm volatile("nop");
-}
-
 void scheduler_init(void) {
     for (int slot = 0; slot < THREAD_MAX_THREADS; slot++) {
         threads[slot].tid = -1;
@@ -190,7 +254,8 @@ void scheduler_init(void) {
         threads[slot].active = false;
         threads[slot].state = THREAD_TERMINATED;
         threads[slot].cpu_ticks = 0;
-        threads[slot].cpu_budget = 0;
+        threads[slot].turns = 0;
+        threads[slot].preempts = 0;
         threads[slot].context_entry = NULL;
         threads[slot].context_size = 0;
         threads[slot].result_code = 0;
@@ -209,14 +274,14 @@ void scheduler_init(void) {
     quantum_ticks = 0;
     completed_history_next = 0;
     completed_history_count = 0;
-    rr_turn_count = 0;
-    rr_turn_overflow = false;
-    set_thread_state(0, THREAD_RUNNING);
+    rr_trace_count = 0;
+    rr_trace_on = false;
+    set_thread_state_note(0, THREAD_RUNNING, "shell boot");
 }
 
 static int thread_create_internal(const char* name, const char* job_type,
                                   void (*entry)(void), ThreadContextEntry context_entry,
-                                  const void* context, size_t context_size, uint32_t cpu_budget) {
+                                  const void* context, size_t context_size) {
     if ((!entry && !context_entry) || !name || !job_type ||
         strlen(name) >= sizeof(threads[0].name) ||
         strlen(job_type) >= sizeof(threads[0].job_type) ||
@@ -243,7 +308,8 @@ static int thread_create_internal(const char* name, const char* job_type,
     state_history_count[slot] = 0;
     thread_wake_ticks[slot] = 0;
     threads[slot].cpu_ticks = 0;
-    threads[slot].cpu_budget = cpu_budget;
+    threads[slot].turns = 0;
+    threads[slot].preempts = 0;
     threads[slot].context_entry = context_entry;
     threads[slot].context_size = (uint32_t)context_size;
     threads[slot].result_code = 0;
@@ -255,7 +321,7 @@ static int thread_create_internal(const char* name, const char* job_type,
     for (size_t i = 0; i < context_size; i++) {
         ((uint8_t*)threads[slot].context_words)[i] = ((const uint8_t*)context)[i];
     }
-    set_thread_state(slot, THREAD_NEW);
+    set_thread_state_note(slot, THREAD_NEW, "thread dibuat");
 
     void (*start)(void) = context_entry ? thread_context_worker : entry;
     uint32_t* sp = (uint32_t*)(threads[slot].stack + sizeof(threads[slot].stack));
@@ -265,7 +331,7 @@ static int thread_create_internal(const char* name, const char* job_type,
     *(--sp) = (uint32_t)start;
     for (int i = 0; i < 8; i++) *(--sp) = 0;
     threads[slot].esp = (uint32_t)sp;
-    set_thread_state(slot, THREAD_READY);
+    set_thread_state_note(slot, THREAD_READY, "masuk ready queue");
     threads[slot].active = true;
     int tid = threads[slot].tid;
     irq_restore(flags);
@@ -273,18 +339,13 @@ static int thread_create_internal(const char* name, const char* job_type,
 }
 
 int thread_create(const char* name, void (*entry)(void)) {
-    return thread_create_internal(name, "KERNEL", entry, NULL, NULL, 0, 0);
+    return thread_create_internal(name, "KERNEL", entry, NULL, NULL, 0);
 }
 
 int thread_create_with_context(const char* name, const char* job_type,
                                ThreadContextEntry entry, const void* context, size_t context_size) {
     if (!entry) return -1;
-    return thread_create_internal(name, job_type, NULL, entry, context, context_size, 0);
-}
-
-int thread_create_cpu_task(const char* name, uint32_t cpu_budget) {
-    if (cpu_budget == 0 || cpu_budget > RR_MAX_BURST_TICKS) return -1;
-    return thread_create_internal(name, "ROUND_ROBIN", rr_cpu_worker, NULL, NULL, 0, cpu_budget);
+    return thread_create_internal(name, job_type, NULL, entry, context, context_size);
 }
 
 int thread_available_slots(void) {
@@ -324,10 +385,32 @@ bool thread_join(int tid, void* context_out, size_t context_size) {
     }
 }
 
+// Inti Round Robin: pilih thread READY berikutnya secara melingkar.
 static uint32_t schedule_next(uint32_t old_esp) {
+    const char* note = pending_note;
+    pending_note = NULL;
+
+    // Rekam akhir giliran CPU milik Task A-C (untuk tabel urutan pada perintah 'rr').
+    if (rr_trace_on && rr_trace_count < RR_TRACE_MAX) {
+        int idx = rr_index_of_tid(threads[current_slot].tid);
+        if (idx >= 0) {
+            RRTraceRecord* r = &rr_trace_buf[rr_trace_count++];
+            r->start = turn_start_tick;
+            r->tick = system_ticks;
+            r->tid = threads[current_slot].tid;
+            r->ran = quantum_ticks;
+            if (!threads[current_slot].active || threads[current_slot].state == THREAD_TERMINATED)
+                r->reason = RR_END_DONE;
+            else if (note)
+                r->reason = RR_END_PREEMPT;
+            else
+                r->reason = RR_END_OTHER;
+        }
+    }
+
     threads[current_slot].esp = old_esp;
     if (threads[current_slot].state == THREAD_RUNNING) {
-        set_thread_state(current_slot, THREAD_READY);
+        set_thread_state_note(current_slot, THREAD_READY, note ? note : "yield (melepas CPU)");
     }
 
     int next = current_slot;
@@ -340,8 +423,10 @@ static uint32_t schedule_next(uint32_t old_esp) {
     }
 
     current_slot = next;
-    set_thread_state(current_slot, THREAD_RUNNING);
+    set_thread_state_note(current_slot, THREAD_RUNNING, "dispatcher memberi CPU");
+    threads[current_slot].turns++;
     quantum_ticks = 0;
+    turn_start_tick = system_ticks;
     return threads[current_slot].esp;
 }
 
@@ -350,25 +435,24 @@ static void wake_sleeping_threads(void) {
         if (threads[slot].active && threads[slot].state == THREAD_WAITING &&
             threads[slot].wait_reason == timer_wait_reason &&
             (int32_t)(system_ticks - thread_wake_ticks[slot]) >= 0) {
-            set_thread_state(slot, THREAD_READY);
+            set_thread_state_note(slot, THREAD_READY, "timer habis, bangun");
             threads[slot].wait_reason = "-";
         }
     }
 }
 
-static void rr_record_turn(int slot) {
-    if (rr_turn_count >= RR_TURN_HISTORY) {
-        rr_turn_overflow = true;
-        return;
-    }
-    volatile RRTurnRecord* record = &rr_turn_history[rr_turn_count++];
-    record->tid = threads[slot].tid;
-    record->slice_ticks = quantum_ticks;
-    record->remaining_ticks = threads[slot].cpu_budget - threads[slot].cpu_ticks;
-}
-
+// Dipanggil dari IRQ0 (irq0_stub di boot.asm) setiap 10 ms.
 uint32_t timer_handler_c(uint32_t old_esp) {
     system_ticks++;
+
+    // Kalibrasi kasar: berapa siklus CPU per tick PIT (rata-rata bergerak).
+    uint32_t now = rdtsc32();
+    uint32_t delta = now - last_tsc;
+    last_tsc = now;
+    if (delta > 10000 && delta < 400000000U) {
+        tsc_per_tick = tsc_per_tick - (tsc_per_tick >> 2) + (delta >> 2);
+    }
+
     outb(0x20, 0x20);
     wake_sleeping_threads();
 
@@ -378,19 +462,24 @@ uint32_t timer_handler_c(uint32_t old_esp) {
 
     threads[current_slot].cpu_ticks++;
     quantum_ticks++;
-    if (threads[current_slot].cpu_budget > 0 &&
-        threads[current_slot].cpu_ticks >= threads[current_slot].cpu_budget) {
-        rr_record_turn(current_slot);
-        threads[current_slot].active = false;
-        set_thread_state(current_slot, THREAD_TERMINATED);
-        return schedule_next(old_esp);
-    }
     if (quantum_ticks < RR_QUANTUM_TICKS) {
         threads[current_slot].esp = old_esp;
         return old_esp;
     }
 
-    if (threads[current_slot].cpu_budget > 0) rr_record_turn(current_slot);
+    // Task A-C yang jatahnya sudah terpenuhi dibiarkan selesai sendiri (TERMINATED),
+    // supaya jatah yang habis tepat di batas kuantum tidak memakai giliran kosong.
+    if (rr_trace_on) {
+        int ri = rr_index_of_tid(threads[current_slot].tid);
+        if (ri >= 0 && threads[current_slot].cpu_ticks >= rr_burst[ri]) {
+            threads[current_slot].esp = old_esp;
+            return old_esp;
+        }
+    }
+
+    // Kuantum habis -> PREEMPT paksa, thread tidak diminta melepas CPU.
+    threads[current_slot].preempts++;
+    pending_note = "kuantum habis (preempt PIT)";
     return schedule_next(old_esp);
 }
 
@@ -421,6 +510,9 @@ void thread_sleep_ticks(int ticks) {
     thread_yield();
 }
 
+// ==========================================
+// TAMPILAN: HELPER CETAK
+// ==========================================
 static const char* state_to_str(ThreadState state) {
     switch (state) {
         case THREAD_NEW: return "NEW";
@@ -432,61 +524,140 @@ static const char* state_to_str(ThreadState state) {
     }
 }
 
-static void print_thread_row(int tid, const char* name, const char* job_type,
-                             ThreadState state, uint32_t cpu_ticks, bool has_result,
-                             int result_code, const volatile ThreadState* states,
-                             uint8_t state_count) {
-    kprint(" "); kprint_int(tid); kprint(" | ");
-    kprint(name);
-    int pad = 18 - (int)strlen(name);
-    while (pad-- > 0) kprint(" ");
-    kprint(" | "); kprint(state_to_str(state));
-    pad = 10 - (int)strlen(state_to_str(state));
-    while (pad-- > 0) kprint(" ");
-    kprint(" | "); kprint(job_type);
-    pad = 14 - (int)strlen(job_type);
-    while (pad-- > 0) kprint(" ");
-    kprint(" | "); kprint_int((int)cpu_ticks);
-    kprint(" | ");
-    if (!has_result) kprint("-");
-    else kprint(result_code ? "OK" : "FAIL");
-    kprint("\n   Siklus: ");
-    if (state_count == 0) kprint(state_to_str(state));
-    else {
-        for (int i = 0; i < state_count; i++) {
-            if (i) kprint(" -> ");
-            kprint(state_to_str(states[i]));
-        }
-    }
-    kprint("\n");
+static void uint_to_str(uint32_t v, char* out) {
+    char tmp[12];
+    int n = 0;
+    if (v == 0) tmp[n++] = '0';
+    while (v > 0) { tmp[n++] = (char)('0' + v % 10); v /= 10; }
+    int o = 0;
+    while (n > 0) out[o++] = tmp[--n];
+    out[o] = '\0';
 }
 
+static void kprint_uint(uint32_t v) {
+    char buf[12];
+    uint_to_str(v, buf);
+    kprint(buf);
+}
+
+// Kumpulkan token siklus status: "NEW", "READY", ... Riwayat panjang (mis. Task A-C)
+// diringkas jadi: 2 awal, "..(Nx)..", 2 akhir. Status AKHIR selalu ikut ditampilkan.
+// Return: jumlah token (maks 8).
+static int build_cycle_tokens(const char** tok, char* ellipsis, size_t ecap,
+                              const volatile ThreadState* states, uint8_t count,
+                              ThreadState current) {
+    int n = 0;
+    if (count == 0) {
+        tok[n++] = state_to_str(current);
+    } else if (count <= 8) {
+        for (int i = 0; i < count; i++) tok[n++] = state_to_str(states[i]);
+    } else {
+        char num[12];
+        uint_to_str((uint32_t)(count - 4), num);
+        size_t e = 0;
+        const char* parts[3] = { "..(", num, "x).." };
+        for (int p = 0; p < 3; p++)
+            for (const char* q = parts[p]; *q && e + 1 < ecap; q++) ellipsis[e++] = *q;
+        ellipsis[e] = '\0';
+        tok[n++] = state_to_str(states[0]);
+        tok[n++] = state_to_str(states[1]);
+        tok[n++] = ellipsis;
+        tok[n++] = state_to_str(states[count - 2]);
+        tok[n++] = state_to_str(states[count - 1]);
+    }
+    return n;
+}
+
+// Lebar kolom tabel threads: TID | NAMA | STATUS | JENIS | TICK | GIL | HASIL
+static const int TH_W[7] = { 3, 14, 10, 8, 5, 4, 5 };
+#define TH_INNER 67   // lebar baris "Siklus" (jumlah lebar kolom + pemisah - 2)
+
+static void print_thread_row(int tid, const char* name, const char* job_type,
+                             ThreadState state, uint32_t cpu_ticks, uint32_t turns,
+                             bool has_result, int result_code,
+                             const volatile ThreadState* states, uint8_t state_count) {
+    uint8_t row_color = rr_color_by_job(job_type);
+    if (row_color) term_set_color(row_color, 0);
+    tbl_cell_int(tid, TH_W[0]);
+    tbl_cell(name, TH_W[1], false);
+    tbl_cell(state_to_str(state), TH_W[2], false);
+    tbl_cell(job_type, TH_W[3], false);
+    tbl_cell_int((int)cpu_ticks, TH_W[4]);
+    tbl_cell_int((int)turns, TH_W[5]);
+    tbl_cell(!has_result ? "-" : (result_code ? "OK" : "FAIL"), TH_W[6], false);
+    tbl_end();
+
+    // Baris siklus: dipecah ke baris berikutnya bila terlalu panjang (TIDAK dipotong),
+    // sehingga status terakhir (mis. TERMINATED) selalu terlihat.
+    const char* tok[8];
+    char ellipsis[20];
+    int nt = build_cycle_tokens(tok, ellipsis, sizeof(ellipsis), states, state_count, state);
+    char line[100];
+    size_t n = 0;
+    const char* prefix = "Siklus: ";
+    for (const char* p = prefix; *p; p++) line[n++] = *p;
+    line[n] = '\0';
+    for (int i = 0; i < nt; i++) {
+        size_t tlen = strlen(tok[i]);
+        size_t need = (i > 0 ? 3 : 0) + tlen;       // " > " + token
+        if (i > 0 && n + need > TH_INNER) {
+            tbl_cell(line, TH_INNER, false);        // cetak baris penuh
+            tbl_end();
+            n = 0;
+            for (int k = 0; k < 8; k++) line[n++] = ' ';   // indent sejajar setelah "Siklus: "
+            line[n++] = '>'; line[n++] = ' ';
+            line[n] = '\0';
+        } else if (i > 0) {
+            line[n++] = ' '; line[n++] = '>'; line[n++] = ' ';
+        }
+        for (const char* p = tok[i]; *p && n + 1 < sizeof(line); p++) line[n++] = *p;
+        line[n] = '\0';
+    }
+    tbl_cell(line, TH_INNER, false);
+    tbl_end();
+    if (row_color) term_set_color(15, 0);
+}
+
+// Tabel thread: paling banyak THREAD_TABLE_ROWS (5) baris.
+// Thread yang masih hidup selalu ditampilkan lebih dulu; sisa baris diisi riwayat
+// TERMINATED terbaru. Saat task baru dibuat, riwayat TERMINATED terlama ditimpa.
 void cmd_threads(void) {
-    kprint("=== KERNEL THREADS (slot aktif + histori selesai) ===\n");
-    kprint("TID | NAMA THREAD        | STATUS     | JENIS          | CPU TICK | HASIL\n");
-    kprint("----+--------------------+------------+----------------+----------+------\n");
+    kprint("=== KERNEL THREADS ===\n");
+    tbl_border(TH_W, 7);
+    tbl_cell("TID", TH_W[0], true); tbl_cell("NAMA", TH_W[1], false);
+    tbl_cell("STATUS", TH_W[2], false); tbl_cell("JENIS", TH_W[3], false);
+    tbl_cell("TICK", TH_W[4], true); tbl_cell("GIL", TH_W[5], true);
+    tbl_cell("HASIL", TH_W[6], false); tbl_end();
+    tbl_border(TH_W, 7);
+
+    int shown = 0;
+    int hidden = 0;
     for (int slot = 0; slot < THREAD_MAX_THREADS; slot++) {
         if (threads[slot].name[0] && (threads[slot].active || threads[slot].state != THREAD_TERMINATED)) {
-            uint8_t history_start = 0;
-            uint8_t history_count = state_history_count[slot];
-            if (slot == 0 && history_count > 8) {
-                history_start = history_count - 8;
-                history_count = 8;
-            }
+            if (shown >= THREAD_TABLE_ROWS) { hidden++; continue; }
             print_thread_row(threads[slot].tid, threads[slot].name, threads[slot].job_type,
-                             threads[slot].state, threads[slot].cpu_ticks,
+                             threads[slot].state, threads[slot].cpu_ticks, threads[slot].turns,
                              threads[slot].has_result, threads[slot].result_code,
-                             &state_history[slot][history_start], history_count);
+                             state_history[slot], state_history_count[slot]);
+            tbl_border(TH_W, 7);
+            shown++;
         }
     }
     for (uint32_t offset = 0; offset < completed_history_count; offset++) {
+        if (shown >= THREAD_TABLE_ROWS) { hidden++; continue; }
         uint32_t index = (completed_history_next + THREAD_COMPLETED_HISTORY - 1 - offset) %
                          THREAD_COMPLETED_HISTORY;
         ThreadHistoryRecord* record = &completed_history[index];
         print_thread_row(record->tid, record->name, record->job_type, record->state,
-                         record->cpu_ticks, record->has_result, record->result_code,
-                         record->states, record->state_count);
+                         record->cpu_ticks, record->turns, record->has_result,
+                         record->result_code, record->states, record->state_count);
+        tbl_border(TH_W, 7);
+        shown++;
     }
+    if (shown == 0) kprint("(belum ada thread)\n");
+    kprint("GIL = berapa kali thread mendapat giliran CPU.");
+    if (hidden > 0) { kprint(" ("); kprint_uint((uint32_t)hidden); kprint(" baris lain disembunyikan)"); }
+    kprint("\n");
 }
 
 // ==========================================
@@ -505,14 +676,14 @@ void mutex_lock(Mutex* m) {
             m->locked = 1;
             m->owner_tid = threads[current_slot].tid;
             if (threads[current_slot].state == THREAD_WAITING) {
-                set_thread_state(current_slot, THREAD_RUNNING);
+                set_thread_state_note(current_slot, THREAD_RUNNING, "mutex didapat");
             }
             threads[current_slot].wait_reason = "-";
             irq_restore(flags);
             return;
         }
-        set_thread_state(current_slot, THREAD_WAITING);
         threads[current_slot].wait_reason = m->name;
+        set_thread_state(current_slot, THREAD_WAITING);
         irq_restore(flags);
         thread_yield();
     }
@@ -530,7 +701,7 @@ void mutex_unlock(Mutex* m) {
         for (int i = 0; i < THREAD_MAX_THREADS; i++) {
             if (threads[i].active && threads[i].state == THREAD_WAITING &&
                 threads[i].wait_reason == m->name) {
-                set_thread_state(i, THREAD_READY);
+                set_thread_state_note(i, THREAD_READY, "mutex dilepas, bangun");
                 threads[i].wait_reason = "-";
             }
         }
@@ -539,161 +710,609 @@ void mutex_unlock(Mutex* m) {
 }
 
 // ==========================================
-// PENGUJIAN RACE CONDITION (Syarat 4)
+// ROUND ROBIN: TASK A, B, C (Syarat 2 & 3)
+// Dibuat oleh perintah 'rr'. Ketiganya CPU-bound dan TIDAK pernah memanggil yield:
+// perpindahan CPU murni dipaksa timer PIT (preemptive, quantum 3 tick). Tiap task
+// punya jatah tick (burst); setiap giliran jatah itu DIKURANGI sesuai tick CPU yang
+// benar-benar dipakai (dicatat scheduler). Jatah 0 -> task selesai -> TERMINATED.
 // ==========================================
-static volatile int shared_stok_promo = 1000;
-static volatile int kasir_selesai = 0;
-static bool race_use_mutex = false;
-static Mutex mutex_stok;
+#define RR_BURST_MIN 1
+#define RR_BURST_MAX 60
 
-static void worker_kasir_race(void) {
-    for (int i = 0; i < 500; i++) {
-        if (race_use_mutex) mutex_lock(&mutex_stok);
+static const char* const rr_names[RR_TASK_COUNT] = { "Task_A_Akar", "Task_B_Prima", "Task_C_Fibo" };
+static const char* const rr_jobs[RR_TASK_COUNT]  = { "RR_A", "RR_B", "RR_C" };
+static const uint32_t rr_defaults[RR_TASK_COUNT] = { 8, 14, 5 };
+static const uint32_t rr_expected[RR_TASK_COUNT] = { 31622, 303, 102334155 };
 
-        int temp = shared_stok_promo;
-        if (i % 5 == 0) thread_yield();
-        shared_stok_promo = temp - 1;
+static volatile uint32_t rr_result[RR_TASK_COUNT];
 
-        if (race_use_mutex) mutex_unlock(&mutex_stok);
+static void rr_print_result(int i) {
+    uint32_t v = rr_result[i];
+    if (v == 0) { kprint("-"); return; }
+    if (i == 0) {
+        kprint_uint(v / 1000);
+        kprint(".");
+        uint32_t frac = v % 1000;
+        if (frac < 100) kprint("0");
+        if (frac < 10) kprint("0");
+        kprint_uint(frac);
+    } else {
+        kprint_uint(v);
     }
-    kasir_selesai++;
 }
 
-void cmd_test_race(bool use_mutex) {
-    mutex_init(&mutex_stok, "mutex_stok");
-    shared_stok_promo = 1000;
-    kasir_selesai = 0;
-    race_use_mutex = use_mutex;
+// Cetak teks dengan warna task, lalu kembalikan ke putih.
+static void rr_print_colored(int idx, const char* text) {
+    term_set_color(rr_colors[idx], 0);
+    kprint(text);
+    term_set_color(15, 0);
+}
 
-    if (thread_available_slots() < 2) {
-        kprint("[THREAD ERROR] Slot kernel tidak cukup untuk menjalankan tes race.\n");
-        return;
+// Satu "ronde" pekerjaan nyata. Hasil selalu sama; bila context switch merusak register
+// atau stack, hasil akhir akan salah (dicek saat kesimpulan).
+static void rr_compute_round(int idx) {
+    if (idx == 0) {
+        // Task A: akar kuadrat 1000 (Newton-Raphson, bilangan bulat skala 1000) -> 31.622
+        uint32_t n = 1000u * 1000000u;
+        uint32_t x = n;
+        for (;;) {
+            uint32_t next = (x + n / x) / 2;
+            if (next >= x) break;
+            x = next;
+        }
+        rr_result[0] = x;
+    } else if (idx == 1) {
+        // Task B: banyaknya bilangan prima <= 2000 (trial division) -> 303
+        uint32_t count = 0;
+        for (uint32_t n = 2; n <= 2000; n++) {
+            bool prime = true;
+            for (uint32_t d = 2; d * d <= n; d++) {
+                if (n % d == 0) { prime = false; break; }
+            }
+            if (prime) count++;
+        }
+        rr_result[1] = count;
+    } else {
+        // Task C: Fibonacci ke-40 secara iteratif -> 102334155
+        uint32_t a = 0, b = 1;
+        for (int i = 0; i < 40; i++) {
+            uint32_t t = a + b;
+            a = b;
+            b = t;
+        }
+        rr_result[2] = a;
+    }
+}
+
+// Badan task: terus menghitung selama CPU yang terpakai (cpu_ticks) belum mencapai
+// burst. Task TIDAK mencetak apa pun dan TIDAK yield; ia hanya bekerja sampai timer
+// memaksanya berhenti. Setelah burst terpenuhi fungsi return -> thread_exit() -> TERMINATED.
+static void rr_task_body(int idx) {
+    TCB* me = &threads[current_slot];
+    while (me->cpu_ticks < rr_burst[idx]) {
+        rr_compute_round(idx);
+    }
+}
+
+static void rr_task_a(void) { rr_task_body(0); }
+static void rr_task_b(void) { rr_task_body(1); }
+static void rr_task_c(void) { rr_task_body(2); }
+
+// Cetak urutan huruf task, tiap huruf diberi warna masing-masing.
+static void rr_print_sequence(const uint8_t* seq, int n) {
+    for (int i = 0; i < n; i++) {
+        char l[2] = { rr_letters[seq[i]], '\0' };
+        rr_print_colored(seq[i], l);
+        if (i + 1 < n) kprint(" > ");
+    }
+    kprint("\n");
+}
+
+static void rr_print_intro(const uint32_t burst[]) {
+    kprint("=== ROUND ROBIN (RR) - PENJADWALAN PREEMPTIVE ===\n");
+    kprint("Ada 3 task. Ketiganya kernel thread sungguhan yang berebut CPU:\n");
+    rr_print_colored(0, " Task A : menghitung akar kuadrat 1000\n");
+    rr_print_colored(1, " Task B : menghitung banyak bilangan prima <= 2000\n");
+    rr_print_colored(2, " Task C : menghitung bilangan Fibonacci ke-40\n");
+    kprint("Tiap task punya JATAH TICK (1 tick = 10 ms): ");
+    for (int i = 0; i < RR_TASK_COUNT; i++) {
+        char text[16];
+        char* o = text;
+        *o++ = rr_letters[i]; *o++ = '=';
+        char num[12];
+        uint_to_str(burst[i], num);
+        for (char* q = num; *q; q++) *o++ = *q;
+        *o++ = ' '; *o = '\0';
+        rr_print_colored(i, text);
+    }
+    kprint("\nAturan main:\n");
+    kprint(" - Satu giliran paling lama 3 tick (kuantum).\n");
+    kprint(" - Setelah 3 tick, timer (IRQ0) MEMAKSA task berhenti (PREEMPT), walau\n");
+    kprint("   belum selesai. Task tidak pernah minta berhenti sendiri.\n");
+    kprint(" - CPU pindah ke task berikutnya (context switch), urutan A -> B -> C.\n");
+    kprint(" - Tiap giliran, jatah task DIKURANGI tick yang dipakai. Jatah 0 = selesai.\n");
+}
+
+static bool rr_parse_burst(const char* text, uint32_t* out) {
+    if (!text || !text[0]) return false;
+    uint32_t v = 0;
+    for (size_t i = 0; text[i]; i++) {
+        if (text[i] < '0' || text[i] > '9') return false;
+        v = v * 10 + (uint32_t)(text[i] - '0');
+        if (v > RR_BURST_MAX) return false;
+    }
+    if (v < RR_BURST_MIN) return false;
+    *out = v;
+    return true;
+}
+
+// Tampilkan pengurangan jatah tick per giliran (diambil dari catatan scheduler).
+// Return: jumlah giliran yang berakhir karena PREEMPT lewat *preempts.
+static void rr_report_countdown(uint32_t count, const uint32_t burst[],
+                                uint32_t* total_turns, uint32_t* preempts,
+                                uint8_t done_order[], int* done_n) {
+    // Kolom: RND | TASK | SISA AWAL | DIPAKAI | SISA AKHIR | KETERANGAN
+    static const int W[6] = { 3, 4, 9, 7, 10, 22 };
+    kprint("\n=== JATAH TICK DIKURANGI BERGANTIAN (dicatat scheduler) ===\n");
+    tbl_border(W, 6);
+    tbl_cell("RND", W[0], true); tbl_cell("TASK", W[1], false);
+    tbl_cell("SISA AWAL", W[2], true); tbl_cell("DIPAKAI", W[3], true);
+    tbl_cell("SISA AKHIR", W[4], true); tbl_cell("KETERANGAN", W[5], false);
+    tbl_end();
+    tbl_border(W, 6);
+
+    uint32_t rem[RR_TASK_COUNT];
+    for (int i = 0; i < RR_TASK_COUNT; i++) rem[i] = burst[i];
+
+    int prev = RR_TASK_COUNT;      // penanda awal putaran
+    uint32_t round = 0;
+    bool printed_any = false;
+    *total_turns = 0;
+    *preempts = 0;
+    *done_n = 0;
+
+    for (uint32_t k = 0; k < count; k++) {
+        RRTraceRecord* r = &rr_trace_buf[k];
+        int idx = rr_index_of_tid(r->tid);
+        if (idx < 0) continue;
+
+        bool new_round = (idx <= prev);   // kembali ke awal antrian = putaran baru
+        if (new_round) {
+            round++;
+            if (printed_any) tbl_border(W, 6);
+        }
+        prev = idx;
+
+        uint32_t before = rem[idx];
+        uint32_t used = r->ran;
+        if (r->reason == RR_END_DONE && used > before) used = before;
+        uint32_t after = (before > used) ? before - used : 0;
+        if (r->reason == RR_END_DONE) after = 0;
+        rem[idx] = after;
+        (*total_turns)++;
+
+        term_set_color(rr_colors[idx], 0);
+        if (new_round) tbl_cell_int((int)round, W[0]); else tbl_cell("", W[0], true);
+        {
+            char l[2] = { rr_letters[idx], '\0' };
+            tbl_cell(l, W[1], false);
+        }
+        tbl_cell_int((int)before, W[2]);
+        tbl_cell_int((int)used, W[3]);
+        tbl_cell_int((int)after, W[4]);
+        if (r->reason == RR_END_DONE) {
+            tbl_cell("SELESAI (TERMINATED)", W[5], false);
+            if (*done_n < RR_TASK_COUNT) done_order[(*done_n)++] = (uint8_t)idx;
+        } else {
+            tbl_cell("di-PREEMPT timer", W[5], false);
+            (*preempts)++;
+        }
+        tbl_end();
+        term_set_color(15, 0);
+        printed_any = true;
+    }
+    tbl_border(W, 6);
+}
+
+static void rr_print_conclusion(uint32_t total_turns, uint32_t preempts,
+                                const uint8_t done_order[], int done_n) {
+    bool all_ok = true;
+    for (int i = 0; i < RR_TASK_COUNT; i++) {
+        if (rr_result[i] != rr_expected[i]) all_ok = false;
     }
 
-    kprint(use_mutex ? "[TEST RACE - DENGAN MUTEX] " : "[TEST RACE - TANPA MUTEX] ");
-    kprint("Stok awal = 1000. Kasir 1 & Kasir 2 masing-masing potong 500...\n");
-
-    int first_tid = thread_create("Kasir_1_Race", worker_kasir_race);
-    if (first_tid < 0) {
-        kprint("[THREAD ERROR] Gagal membuat thread tes race.\n");
-        return;
+    kprint("\n=== KESIMPULAN (bahasa sederhana) ===\n");
+    kprint("1. CPU cuma satu, jadi ketiga task dipakai BERGANTIAN: A, lalu B, lalu C,\n");
+    kprint("   diulang terus. Total ada "); kprint_uint(total_turns); kprint(" giliran.\n");
+    kprint("2. "); kprint_uint(preempts);
+    kprint(" giliran dihentikan PAKSA oleh timer karena 3 tick habis (preemptive).\n");
+    kprint("   Task tidak mengalah sendiri; kernel yang mengambil CPU-nya.\n");
+    kprint("3. Tiap giliran jatah tick berkurang sampai 0. Urutan selesai: ");
+    rr_print_sequence(done_order, done_n);
+    kprint("   Task yang jatahnya kecil selesai lebih dulu; task besar tidak bisa\n");
+    kprint("   menguasai CPU terus-menerus (adil).\n");
+    kprint("4. Hasil hitungan: ");
+    for (int i = 0; i < RR_TASK_COUNT; i++) {
+        char l[4] = { rr_letters[i], '=', '\0' };
+        term_set_color(rr_colors[i], 0);
+        kprint(l);
+        rr_print_result(i);
+        kprint(rr_result[i] == rr_expected[i] ? " (benar)  " : " (SALAH)  ");
+        term_set_color(15, 0);
     }
-    if (thread_create("Kasir_2_Race", worker_kasir_race) < 0) {
-        kprint("[THREAD ERROR] Thread kedua gagal dibuat; menunggu task pertama selesai.\n");
-        while (kasir_selesai < 1) thread_yield();
-        return;
-    }
-
-    while (kasir_selesai < 2) {
-        thread_yield();
-    }
-
-    kprint("Hasil akhir stok (seharusnya 0): ");
-    kprint_int(shared_stok_promo);
-    if (shared_stok_promo == 0) {
+    kprint("\n");
+    if (all_ok) {
         term_set_color(10, 0);
-        kprint(" -> [KONSISTEN / AMAN!]\n");
+        kprint("   Semua benar -> data tiap task aman walau CPU berpindah-pindah.\n");
     } else {
         term_set_color(12, 0);
-        kprint(" -> [DATA RUSAK / RACE CONDITION TERJADI!]\n");
+        kprint("   Ada hasil salah -> context switch merusak data task!\n");
     }
+    term_set_color(10, 0);
+    kprint("[OK] Task A, B, C TERMINATED. Ketik 'threads' untuk melihat status & siklusnya.\n");
+    term_set_color(15, 0);
+}
+
+static void rr_run(const uint32_t burst[RR_TASK_COUNT]) {
+    rr_print_intro(burst);
+
+    for (int i = 0; i < RR_TASK_COUNT; i++) {
+        rr_burst[i] = burst[i];
+        rr_result[i] = 0;
+    }
+
+    // Buat ketiga thread dengan interrupt mati supaya masuk antrian READY bersamaan
+    // (urutan A, B, C) sebelum scheduler sempat memberi CPU ke salah satunya.
+    void (*entries[RR_TASK_COUNT])(void) = { rr_task_a, rr_task_b, rr_task_c };
+    int tids[RR_TASK_COUNT];
+    bool ok = true;
+    kprint("\nMenjalankan...\n");
+    uint32_t flags = irq_save_disable();
+    rr_trace_count = 0;
+    for (int i = 0; i < RR_TASK_COUNT; i++) {
+        tids[i] = thread_create_internal(rr_names[i], rr_jobs[i], entries[i], NULL, NULL, 0);
+        rr_tids[i] = tids[i];
+        if (tids[i] < 0) ok = false;
+    }
+    if (!ok) {
+        for (int i = 0; i < RR_TASK_COUNT; i++) rr_burst[i] = 0;  // yang sudah jalan langsung selesai
+    }
+    rr_trace_on = ok;
+    irq_restore(flags);
+
+    // Shell menunggu ketiga task TERMINATED (thread_join).
+    for (int i = 0; i < RR_TASK_COUNT; i++) {
+        if (tids[i] > 0) thread_join(tids[i], NULL, 0);
+    }
+
+    flags = irq_save_disable();
+    rr_trace_on = false;
+    uint32_t count = rr_trace_count;
+    irq_restore(flags);
+
+    if (!ok) {
+        term_set_color(12, 0);
+        kprint("[RR ERROR] Gagal membuat ketiga task (slot thread penuh).\n");
+        term_set_color(15, 0);
+        return;
+    }
+
+    uint32_t total_turns = 0, preempts = 0;
+    uint8_t done_order[RR_TASK_COUNT];
+    int done_n = 0;
+    rr_report_countdown(count, burst, &total_turns, &preempts, done_order, &done_n);
+    rr_print_conclusion(total_turns, preempts, done_order, done_n);
+}
+
+void cmd_rr(const char* a, const char* b, const char* c) {
+    uint32_t burst[RR_TASK_COUNT] = { rr_defaults[0], rr_defaults[1], rr_defaults[2] };
+
+    if (a && strcmp(a, "help") == 0) {
+        rr_print_intro(rr_defaults);
+        kprint("Penggunaan: rr | rr <A> <B> <C> (tiap jatah 1-60 tick, contoh: rr 9 6 12)\n");
+        return;
+    }
+    if (a) {
+        if (!rr_parse_burst(a, &burst[0]) || !rr_parse_burst(b, &burst[1]) ||
+            !rr_parse_burst(c, &burst[2])) {
+            kprint("Penggunaan: rr | rr <A> <B> <C> (tiap jatah 1-60 tick) | rr help\n");
+            return;
+        }
+    }
+    if (thread_available_slots() < RR_TASK_COUNT) {
+        kprint("[RR ERROR] Slot thread kurang (butuh 3). Jalankan 'fix_dl' bila ada deadlock.\n");
+        return;
+    }
+    rr_run(burst);
+}
+
+// ==========================================
+// DEMO THREAD: SIKLUS HIDUP NEW -> READY -> RUNNING -> WAITING -> TERMINATED
+// ==========================================
+static Mutex mutex_demo;
+static volatile uint32_t demo_hasil_hitung = 0;
+static volatile uint32_t demo_hasil_tunggu = 0;
+
+// Thread 1: memegang mutex_demo, menjumlah 1..50000, lalu menahan CPU 6 tick
+// (cukup panjang untuk kena preempt PIT).
+static void demo_hitung(void) {
+    TCB* me = &threads[current_slot];
+    mutex_lock(&mutex_demo);
+    uint32_t sum = 0;
+    for (uint32_t i = 1; i <= 50000; i++) sum += i;
+    while (me->cpu_ticks < 6) asm volatile("nop");
+    demo_hasil_hitung = sum;
+    mutex_unlock(&mutex_demo);
+}
+
+// Thread 2: tidur 5 tick (WAITING timer), lalu butuh mutex_demo yang masih dipegang
+// thread 1 (WAITING mutex), baru menghitung 10!.
+static void demo_tunggu(void) {
+    thread_sleep_ticks(5);
+    mutex_lock(&mutex_demo);
+    uint32_t f = 1;
+    for (uint32_t i = 2; i <= 10; i++) f *= i;
+    demo_hasil_tunggu = f;
+    mutex_unlock(&mutex_demo);
+}
+
+static void print_lifecycle(int tid) {
+    ThreadState st[THREAD_STATE_HISTORY];
+    uint32_t tk[THREAD_STATE_HISTORY];
+    const char* nt[THREAD_STATE_HISTORY];
+    char name[24];
+    int count = 0;
+    bool found = false;
+
+    uint32_t flags = irq_save_disable();
+    int slot = find_thread_slot(tid);
+    if (slot >= 0) {
+        copy_thread_text(name, sizeof(name), threads[slot].name);
+        count = state_history_count[slot];
+        for (int i = 0; i < count; i++) {
+            st[i] = state_history[slot][i];
+            tk[i] = state_history_tick[slot][i];
+            nt[i] = state_history_note[slot][i];
+        }
+        found = true;
+    } else {
+        for (uint32_t k = 0; k < completed_history_count && !found; k++) {
+            ThreadHistoryRecord* r = &completed_history[k];
+            if (r->tid != tid) continue;
+            copy_thread_text(name, sizeof(name), r->name);
+            count = r->state_count;
+            for (int i = 0; i < count; i++) { st[i] = r->states[i]; tk[i] = r->ticks[i]; nt[i] = r->notes[i]; }
+            found = true;
+        }
+    }
+    irq_restore(flags);
+    if (!found || count == 0) { kprint("[DEMO] Riwayat TID tidak ditemukan.\n"); return; }
+
+    static const int LW[3] = { 7, 10, 34 };
+    term_set_color(11, 0);
+    kprint("--- "); kprint(name); kprint(" (TID "); kprint_int(tid); kprint(") ---\n");
+    term_set_color(15, 0);
+    tbl_border(LW, 3);
+    tbl_cell("WAKTU", LW[0], true); tbl_cell("STATUS", LW[1], false);
+    tbl_cell("KETERANGAN", LW[2], false); tbl_end();
+    tbl_border(LW, 3);
+    for (int i = 0; i < count; i++) {
+        char wt[14];
+        char num[12];
+        wt[0] = 't'; wt[1] = '+';
+        uint_to_str(tk[i] - tk[0], num);
+        int wn = 2; for (char* q = num; *q; q++) wt[wn++] = *q;
+        wt[wn] = '\0';
+        char note[40];
+        const char* src;
+        if (st[i] == THREAD_WAITING) {
+            int on = 0;
+            const char* pre = "menunggu ";
+            for (const char* q = pre; *q; q++) note[on++] = *q;
+            for (const char* q = nt[i] ? nt[i] : "event"; *q && on < 38; q++) note[on++] = *q;
+            note[on] = '\0';
+            src = note;
+        } else if (st[i] == THREAD_TERMINATED) {
+            src = "tugas selesai, slot dibebaskan";
+        } else {
+            src = nt[i] ? nt[i] : "-";
+        }
+        tbl_cell(wt, LW[0], true);
+        tbl_cell(state_to_str(st[i]), LW[1], false);
+        tbl_cell(src, LW[2], false);
+        tbl_end();
+    }
+    tbl_border(LW, 3);
+}
+
+void cmd_demo_thread(void) {
+    if (thread_available_slots() < 2) {
+        kprint("[DEMO] Slot thread tidak cukup (butuh 2). Coba lagi nanti.\n");
+        return;
+    }
+    mutex_init(&mutex_demo, "mutex_demo");
+    demo_hasil_hitung = 0;
+    demo_hasil_tunggu = 0;
+
+    kprint("[DEMO THREAD] Membuat 2 thread dengan tugas berbeda:\n");
+    int t1 = thread_create_internal("Demo_Hitung", "DEMO", demo_hitung, NULL, NULL, 0);
+    int t2 = thread_create_internal("Demo_Tunggu", "DEMO", demo_tunggu, NULL, NULL, 0);
+    if (t1 < 0 || t2 < 0) {
+        kprint("[THREAD ERROR] Gagal membuat thread demo.\n");
+        if (t1 > 0) thread_join(t1, NULL, 0);
+        if (t2 > 0) thread_join(t2, NULL, 0);
+        return;
+    }
+    kprint("  TID "); kprint_int(t1); kprint(" Demo_Hitung : jumlah 1..50000, memegang mutex_demo\n");
+    kprint("  TID "); kprint_int(t2); kprint(" Demo_Tunggu : tidur 5 tick, lalu minta mutex_demo, hitung 10!\n");
+    kprint("Shell menunggu keduanya selesai (thread_join)...\n");
+
+    thread_join(t1, NULL, 0);
+    thread_join(t2, NULL, 0);
+
+    kprint("Hasil: Demo_Hitung = "); kprint_uint(demo_hasil_hitung);
+    kprint(" | Demo_Tunggu = "); kprint_uint(demo_hasil_tunggu); kprint("\n");
+    kprint("=== ALUR STATUS (t+ = tick sejak thread dibuat) ===\n");
+    print_lifecycle(t1);
+    print_lifecycle(t2);
+    term_set_color(10, 0);
+    kprint("[OK] Kedua thread TERMINATED. Ketik 'threads' untuk melihatnya di histori.\n");
     term_set_color(15, 0);
 }
 
 // ==========================================
-// DEMO ROUND-ROBIN PREEMPTIVE DENGAN THREAD KERNEL
+// DEMO RACE CONDITION (Syarat 4)
+// Dua kasir menaikkan counter bersama masing-masing 100 kali. Harapan = 200.
+// Tiap kenaikan = LOAD -> (proses sebentar) -> STORE. Bila PIT mempreempt thread
+// di antara LOAD dan STORE, thread lain mengubah counter, lalu STORE yang basi
+// menimpanya -> update hilang (lost update).
 // ==========================================
-void cmd_demo_round_robin(int task_count, const uint32_t* cpu_budgets) {
-    if (!cpu_budgets || task_count < 1 || task_count >= THREAD_MAX_THREADS) {
-        kprint("[DEMO] Jumlah task tidak valid.\n");
-        return;
+#define RACE_TARGET 100
+static volatile int race_counter = 0;
+static volatile int race_progress[2];
+static volatile int race_finished[2];
+static bool race_use_mutex = false;
+static Mutex mutex_counter;
+
+static void race_worker_body(int id) {
+    for (int i = 0; i < RACE_TARGET; i++) {
+        if (race_use_mutex) mutex_lock(&mutex_counter);
+
+        int temp = race_counter;                       // 1. LOAD
+        uint32_t t0 = rdtsc32();
+        uint32_t window = tsc_per_tick / 4;            // 2. "proses" ~1/4 tick
+        while ((uint32_t)(rdtsc32() - t0) < window) { }
+        race_counter = temp + 1;                       // 3. STORE (bisa basi!)
+
+        if (race_use_mutex) mutex_unlock(&mutex_counter);
+        race_progress[id]++;
     }
-    for (int i = 0; i < task_count; i++) {
-        if (cpu_budgets[i] == 0 || cpu_budgets[i] > RR_MAX_BURST_TICKS) {
-            kprint("[DEMO] Setiap beban CPU harus berupa 1-");
-            kprint_int(RR_MAX_BURST_TICKS);
-            kprint(" tick.\n");
+    race_finished[id] = 1;
+}
+
+static void race_worker_1(void) { race_worker_body(0); }
+static void race_worker_2(void) { race_worker_body(1); }
+
+static int race_run(bool use_mutex) {
+    if (thread_available_slots() < 2) {
+        kprint("[THREAD ERROR] Slot kernel tidak cukup untuk demo race.\n");
+        return -1;
+    }
+    mutex_init(&mutex_counter, "mutex_counter");
+    race_counter = 0;
+    race_progress[0] = race_progress[1] = 0;
+    race_finished[0] = race_finished[1] = 0;
+    race_use_mutex = use_mutex;
+
+    term_set_color(14, 0);
+    kprint(use_mutex ? "\n[RACE - DENGAN MUTEX]\n" : "\n[RACE - TANPA MUTEX]\n");
+    term_set_color(15, 0);
+    kprint("Counter awal 0. Kasir_1 & Kasir_2 masing-masing +1 sebanyak 100x (harapan 200)\n");
+
+    int t1 = thread_create_internal("Kasir_1_Race", "RACE", race_worker_1, NULL, NULL, 0);
+    int t2 = thread_create_internal("Kasir_2_Race", "RACE", race_worker_2, NULL, NULL, 0);
+    if (t1 < 0 || t2 < 0) {
+        kprint("[THREAD ERROR] Gagal membuat thread race.\n");
+        race_finished[0] = race_finished[1] = 1;
+        if (t1 > 0) thread_join(t1, NULL, 0);
+        if (t2 > 0) thread_join(t2, NULL, 0);
+        return -1;
+    }
+
+    uint32_t start = system_ticks;
+    int check = 0;
+    static const int RW[5] = { 3, 7, 7, 15, 15 };
+    tbl_border(RW, 5);
+    tbl_cell("CEK", RW[0], true); tbl_cell("WAKTU", RW[1], true);
+    tbl_cell("COUNTER", RW[2], true); tbl_cell("KASIR_1", RW[3], false);
+    tbl_cell("KASIR_2", RW[4], false); tbl_end();
+    tbl_border(RW, 5);
+    while (!(race_finished[0] && race_finished[1])) {
+        thread_sleep_ticks(25);
+        check++;
+        int s1 = find_thread_slot(t1), s2 = find_thread_slot(t2);
+        char w[16], p1[24], p2[24];
+        char num[12];
+        // WAKTU = "t+<tick>"
+        w[0] = 't'; w[1] = '+';
+        uint_to_str(system_ticks - start, num);
+        int wn = 2; for (char* q = num; *q; q++) w[wn++] = *q;
+        w[wn] = '\0';
+        // KASIR = "<selesai>/100 <STATUS>"
+        for (int who = 0; who < 2; who++) {
+            char* out = who == 0 ? p1 : p2;
+            int slot_i = who == 0 ? s1 : s2;
+            int on = 0;
+            uint_to_str((uint32_t)race_progress[who], num);
+            for (char* q = num; *q; q++) out[on++] = *q;
+            out[on++] = '/'; out[on++] = '1'; out[on++] = '0'; out[on++] = '0'; out[on++] = ' ';
+            const char* st = race_finished[who] ? "SELESAI"
+                           : (slot_i >= 0 ? state_to_str(threads[slot_i].state) : "-");
+            for (const char* q = st; *q; q++) out[on++] = *q;
+            out[on] = '\0';
+        }
+        tbl_cell_int(check, RW[0]);
+        tbl_cell(w, RW[1], true);
+        tbl_cell_int(race_counter, RW[2]);
+        tbl_cell(p1, RW[3], false);
+        tbl_cell(p2, RW[4], false);
+        tbl_end();
+    }
+    tbl_border(RW, 5);
+    thread_join(t1, NULL, 0);
+    thread_join(t2, NULL, 0);
+
+    int result = race_counter;
+    kprint("Kedua kasir selesai. Counter akhir = "); kprint_int(result);
+    kprint(" (harapan 200)\n");
+    if (result == 200) {
+        term_set_color(10, 0);
+        kprint(" -> [KONSISTEN] Tidak ada update yang hilang. Mutex berhasil.\n");
+    } else {
+        term_set_color(12, 0);
+        kprint(" -> [RACE CONDITION] "); kprint_int(200 - result);
+        kprint(" update hilang!\n");
+        term_set_color(15, 0);
+        kprint("Menunggu 100 tick lalu cek ulang untuk memastikan...\n");
+        thread_sleep_ticks(100);
+        kprint("Cek ulang: counter = "); kprint_int(race_counter);
+        kprint(" -> tetap sama: bukan belum selesai, tapi data rusak.\n");
+    }
+    term_set_color(15, 0);
+    return result;
+}
+
+void cmd_race(const char* mode) {
+    bool run_off = true, run_on = true;
+    if (mode && mode[0]) {
+        if (strcmp(mode, "off") == 0) run_on = false;
+        else if (strcmp(mode, "on") == 0) run_off = false;
+        else if (strcmp(mode, "both") != 0) {
+            kprint("Penggunaan: race [off|on]   (tanpa argumen = jalankan off lalu on)\n");
             return;
         }
     }
-    if (thread_available_slots() < task_count) {
-        kprint("[DEMO] Slot tidak cukup: tersedia ");
-        kprint_int(thread_available_slots());
-        kprint(", diminta ");
-        kprint_int(task_count);
-        kprint(". Tunggu thread selesai atau batalkan pekerjaan yang menunggu.\n");
-        return;
+    int r_off = -1, r_on = -1;
+    if (run_off) r_off = race_run(false);
+    if (run_on)  r_on  = race_run(true);
+    if (run_off && run_on && r_off >= 0 && r_on >= 0) {
+        static const int SW[4] = { 14, 10, 8, 16 };
+        kprint("\n=== RINGKASAN RACE CONDITION ===\n");
+        tbl_border(SW, 4);
+        tbl_cell("MODE", SW[0], false); tbl_cell("COUNTER", SW[1], true);
+        tbl_cell("HARAPAN", SW[2], true); tbl_cell("STATUS", SW[3], false); tbl_end();
+        tbl_border(SW, 4);
+        term_set_color(12, 0);
+        tbl_cell("Tanpa mutex", SW[0], false); tbl_cell_int(r_off, SW[1]);
+        tbl_cell_int(200, SW[2]);
+        tbl_cell(r_off == 200 ? "kebetulan konsisten" : "DATA RUSAK", SW[3], false); tbl_end();
+        term_set_color(10, 0);
+        tbl_cell("Dengan mutex", SW[0], false); tbl_cell_int(r_on, SW[1]);
+        tbl_cell_int(200, SW[2]);
+        tbl_cell(r_on == 200 ? "KONSISTEN" : "MASIH SALAH", SW[3], false); tbl_end();
+        term_set_color(15, 0);
+        tbl_border(SW, 4);
     }
-
-    uint32_t flags = irq_save_disable();
-    rr_turn_count = 0;
-    rr_turn_overflow = false;
-    irq_restore(flags);
-
-    int tids[THREAD_MAX_THREADS - 1];
-    char names[THREAD_MAX_THREADS - 1][24];
-    for (int i = 0; i < task_count; i++) {
-        for (int j = 0; j < (int)sizeof(names[i]); j++) names[i][j] = '\0';
-        names[i][0] = 'R';
-        names[i][1] = 'R';
-        names[i][2] = '_';
-        if (task_count > 9) names[i][3] = (char)('0' + (i + 1) / 10);
-        int digit_index = task_count > 9 ? 4 : 3;
-        names[i][digit_index] = (char)('0' + (i + 1) % 10);
-
-        tids[i] = thread_create_cpu_task(names[i], cpu_budgets[i]);
-        if (tids[i] < 0) {
-            uint32_t cancel_flags = irq_save_disable();
-            for (int j = 0; j < i; j++) {
-                int slot = find_thread_slot(tids[j]);
-                if (slot >= 0 && threads[slot].active) {
-                    threads[slot].active = false;
-                    set_thread_state(slot, THREAD_TERMINATED);
-                }
-            }
-            irq_restore(cancel_flags);
-            kprint("[DEMO] Gagal membuat task; task yang sempat dibuat dihentikan.\n");
-            return;
-        }
-    }
-
-    kprint("[DEMO ROUND-ROBIN] "); kprint_int(task_count);
-    kprint(" task kernel; quantum PIT 3 tick. Beban CPU (tick): ");
-    for (int i = 0; i < task_count; i++) {
-        if (i) kprint(", ");
-        kprint(names[i]); kprint("="); kprint_int((int)cpu_budgets[i]);
-    }
-    kprint("\n");
-
-    for (int i = 0; i < task_count; i++) {
-        if (!thread_join(tids[i], NULL, 0)) {
-            kprint("[DEMO] Gagal menunggu TID ");
-            kprint_int(tids[i]);
-            kprint(".\n");
-            return;
-        }
-    }
-
-    kprint("=== GILIRAN PIT (CPU tick aktual) ===\n");
-    for (uint32_t i = 0; i < rr_turn_count; i++) {
-        volatile RRTurnRecord* turn = &rr_turn_history[i];
-        int task = 0;
-        while (task < task_count && tids[task] != turn->tid) task++;
-        if (task == task_count) continue;
-        kprint("Giliran "); kprint_int((int)i + 1);
-        kprint(": TID "); kprint_int(turn->tid);
-        kprint(" "); kprint(names[task]);
-        kprint(" memakai "); kprint_int((int)turn->slice_ticks);
-        kprint(" tick; sisa "); kprint_int((int)turn->remaining_ticks);
-        kprint(" tick; status ");
-        kprint(turn->remaining_ticks == 0 ? "TERMINATED\n" : "READY\n");
-    }
-    if (rr_turn_overflow) {
-        kprint("[INFO] Histori giliran mencapai batas tetap ");
-        kprint_int(RR_TURN_HISTORY);
-        kprint(" baris; total CPU tiap thread tetap tercatat.\n");
-    }
-    kprint("[DEMO] Semua task selesai dan masuk histori thread.\n");
 }
 
 // ==========================================
@@ -764,7 +1383,7 @@ void cmd_test_deadlock(void) {
 
     thread_sleep_ticks(15);
     term_set_color(14, 0);
-    kprint("[INFO] Kedua kasir saling menunggu (DEADLOCK)! Cek 'threads' (WAITING) & 'demo_rr'.\n");
+    kprint("[INFO] Kedua kasir saling menunggu (DEADLOCK)! Cek 'threads': status WAITING.\n");
     kprint("  - mutex_edc owner TID: "); kprint_int(mutex_edc.owner_tid);
     kprint(" | mutex_printer owner TID: "); kprint_int(mutex_printer.owner_tid); kprint("\n");
     term_set_color(15, 0);

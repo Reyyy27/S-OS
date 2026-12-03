@@ -108,34 +108,49 @@ static int mart_job_entry(void* context) {
     mutex_lock(&inventory_mutex);
 
     if (job->operation == MART_JOB_LIST) {
+        static const int KW[4] = { 3, 22, 10, 5 };
         kprint("=== KATALOG INVENTARIS SOS ===\n");
-        kprint("ID  | NAMA BARANG          | HARGA (Rp) | STOK\n");
-        kprint("----+----------------------+------------+------\n");
+        tbl_border(KW, 4);
+        tbl_cell("ID", KW[0], true); tbl_cell("NAMA BARANG", KW[1], false);
+        tbl_cell("HARGA (Rp)", KW[2], true); tbl_cell("STOK", KW[3], true); tbl_end();
+        tbl_border(KW, 4);
         if (!head_barang) {
-            kprint(" (Katalog kosong)\n");
+            tbl_cell("(Katalog kosong)", 22 + 3 + 10 + 5 + 9, false);
+            tbl_end();
         } else {
             for (Barang* item = head_barang; item; item = item->next) {
-                kprint(" "); kprint_int(item->id); kprint("  | ");
-                kprint(item->nama);
-                int pad = 20 - (int)strlen(item->nama);
-                while (pad-- > 0) kprint(" ");
-                kprint(" | "); kprint_int(item->harga);
-                kprint("       | "); kprint_int(item->stok); kprint("\n");
+                tbl_cell_int(item->id, KW[0]);
+                tbl_cell(item->nama, KW[1], false);
+                tbl_cell_int(item->harga, KW[2]);
+                tbl_cell_int(item->stok, KW[3]);
+                tbl_end();
             }
         }
+        tbl_border(KW, 4);
         job->result = MART_RESULT_OK;
     } else if (job->operation == MART_JOB_SEARCH) {
+        static const int KW[4] = { 3, 22, 10, 5 };
         kprint("Hasil pencarian untuk '"); kprint(job->text); kprint("':\n");
+        tbl_border(KW, 4);
+        tbl_cell("ID", KW[0], true); tbl_cell("NAMA BARANG", KW[1], false);
+        tbl_cell("HARGA (Rp)", KW[2], true); tbl_cell("STOK", KW[3], true); tbl_end();
+        tbl_border(KW, 4);
         int found = 0;
         for (Barang* item = head_barang; item; item = item->next) {
             if (str_contains_icase(item->nama, job->text)) {
-                kprint(" [ID "); kprint_int(item->id); kprint("] ");
-                kprint(item->nama); kprint(" - Rp "); kprint_int(item->harga);
-                kprint(" (Stok: "); kprint_int(item->stok); kprint(")\n");
+                tbl_cell_int(item->id, KW[0]);
+                tbl_cell(item->nama, KW[1], false);
+                tbl_cell_int(item->harga, KW[2]);
+                tbl_cell_int(item->stok, KW[3]);
+                tbl_end();
                 found++;
             }
         }
-        if (found == 0) kprint(" -> Barang tidak ditemukan.\n");
+        if (found == 0) {
+            tbl_cell("(tidak ada yang cocok)", 22 + 3 + 10 + 5 + 9, false);
+            tbl_end();
+        }
+        tbl_border(KW, 4);
         job->result_value = found;
         job->result = MART_RESULT_OK;
     } else if (job->operation == MART_JOB_CREATE) {
