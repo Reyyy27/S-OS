@@ -12,6 +12,7 @@ typedef struct {
 } RamFile;
 
 static RamFile ramdisk[MAX_FILES];
+static Mutex mutex_vfs;
 
 static bool copy_bounded(char* dest, size_t capacity, const char* src) {
     size_t i = 0;
@@ -21,6 +22,7 @@ static bool copy_bounded(char* dest, size_t capacity, const char* src) {
 }
 
 void vfs_init(void) {
+    mutex_init(&mutex_vfs, "mutex_vfs");
     for (int i = 0; i < MAX_FILES; i++) {
         ramdisk[i].is_used = false;
         ramdisk[i].filename[0] = '\0';
@@ -43,53 +45,62 @@ static int find_file(const char* filename) {
 
 bool vfs_create(const char* filename, const char* content) {
     if (!filename || !content || !filename[0] || strlen(filename) >= MAX_FILENAME || strlen(content) >= MAX_FILE_SIZE) return false;
-    if (find_file(filename) != -1) return false; // Sudah ada
+    mutex_lock(&mutex_vfs);
+    if (find_file(filename) != -1) {
+        mutex_unlock(&mutex_vfs);
+        return false;
+    }
     for (int i = 0; i < MAX_FILES; i++) {
         if (!ramdisk[i].is_used) {
             ramdisk[i].is_used = true;
             copy_bounded(ramdisk[i].filename, MAX_FILENAME, filename);
             copy_bounded(ramdisk[i].content, MAX_FILE_SIZE, content);
-            thread_trace_crud_op("VFS", "CREATE", filename, 3);
+            mutex_unlock(&mutex_vfs);
             return true;
         }
     }
+    mutex_unlock(&mutex_vfs);
     return false;
 }
 
 const char* vfs_read(const char* filename) {
+    mutex_lock(&mutex_vfs);
     int idx = find_file(filename);
-    if (idx == -1) return NULL;
-    thread_trace_crud_op("VFS", "READ", filename, 2);
-    return ramdisk[idx].content;
+    const char* content = idx == -1 ? NULL : ramdisk[idx].content;
+    mutex_unlock(&mutex_vfs);
+    return content;
 }
 
 bool vfs_update(const char* filename, const char* new_content) {
     if (!filename || !new_content || strlen(new_content) >= MAX_FILE_SIZE) return false;
+    mutex_lock(&mutex_vfs);
     int idx = find_file(filename);
-    if (idx == -1) return false;
+    if (idx == -1) {
+        mutex_unlock(&mutex_vfs);
+        return false;
+    }
     bool ok = copy_bounded(ramdisk[idx].content, MAX_FILE_SIZE, new_content);
-    if (ok) thread_trace_crud_op("VFS", "UPDATE", filename, 3);
+    mutex_unlock(&mutex_vfs);
     return ok;
 }
 
 bool vfs_delete(const char* filename) {
+    mutex_lock(&mutex_vfs);
     int idx = find_file(filename);
-    if (idx == -1) return false;
-    char deleted_name[MAX_FILENAME];
-    copy_bounded(deleted_name, MAX_FILENAME, ramdisk[idx].filename);
+    if (idx == -1) {
+        mutex_unlock(&mutex_vfs);
+        return false;
+    }
     ramdisk[idx].is_used = false;
     ramdisk[idx].filename[0] = '\0';
     ramdisk[idx].content[0] = '\0';
-    thread_trace_crud_op("VFS", "DELETE", deleted_name, 3);
+    mutex_unlock(&mutex_vfs);
     return true;
 }
 
 void vfs_list(void) {
-<<<<<<< Updated upstream
-=======
     static const int FW[3] = { 3, 24, 10 };
     mutex_lock(&mutex_vfs);
->>>>>>> Stashed changes
     kprint("=== DAFTAR FILE DI RAMDISK (VFS) ===\n");
     tbl_border(FW, 3);
     tbl_cell("NO", FW[0], true); tbl_cell("NAMA FILE", FW[1], false);
@@ -116,19 +127,16 @@ void vfs_list(void) {
             tbl_end();
         }
     }
-<<<<<<< Updated upstream
-    if (count == 0) kprint(" (RAMDisk kosong)\n");
-=======
     if (count == 0) {
         tbl_cell("(RAMDisk kosong)", 3 + 24 + 10 + 6, false);
         tbl_end();
     }
     tbl_border(FW, 3);
     mutex_unlock(&mutex_vfs);
->>>>>>> Stashed changes
 }
 
 void vfs_usage(size_t* file_count, size_t* stored_bytes) {
+    mutex_lock(&mutex_vfs);
     size_t files = 0;
     size_t bytes = 0;
     for (int i = 0; i < MAX_FILES; i++) {
@@ -139,4 +147,5 @@ void vfs_usage(size_t* file_count, size_t* stored_bytes) {
     }
     if (file_count) *file_count = files;
     if (stored_bytes) *stored_bytes = bytes;
+    mutex_unlock(&mutex_vfs);
 }

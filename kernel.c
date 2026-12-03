@@ -28,14 +28,9 @@ static void print_help(void) {
     kprint("11. test_deadlock            : Uji deadlock (fix_dl untuk solusinya)\n");
     kprint("12. clear                    : Bersihkan layar\n");
     kprint("13. ubah <id> <nama> <hrg> <stk> : Ubah data barang (Manager only)\n");
-<<<<<<< Updated upstream
-    kprint("14. demo_rr                  : Demo Round-Robin dinamis (quantum tetap 3 tick)\n");
-    kprint("15. exit                     : Matikan SOS dan keluar dari QEMU\n");
-=======
     kprint("14. rr [A B C]               : Round Robin Task A-C s.d. TERMINATED (Syarat 3)\n");
     kprint("15. demo                     : Demo 2 thread, alur NEW -> TERMINATED (Syarat 2)\n");
     kprint("16. exit                     : Matikan SOS dan keluar dari QEMU\n");
->>>>>>> Stashed changes
     kprint("   Pilih angka saja; sistem akan meminta parameter jika diperlukan.\n");
     kprint("   Perintah tambahan: test_oom, fix_dl, vfs_read/create/update/del.\n");
     kprint("   Round Robin: ketik 'rr' (bawaan), 'rr 9 6 12' (burst sendiri), 'rr help'.\n");
@@ -178,12 +173,9 @@ static void prompt_menu_arguments(char* line, size_t capacity) {
     } else if (strcmp(line, "13") == 0) {
         read_input_line("ID nama harga stok: ", line, capacity);
         if (line[0]) prepend_command(line, capacity, "ubah");
-<<<<<<< Updated upstream
-=======
     } else if (strcmp(line, "14") == 0) {
         read_input_line("Burst A B C (kosong = bawaan 8 14 5, help = penjelasan): ", line, capacity);
         prepend_command(line, capacity, "rr");
->>>>>>> Stashed changes
     }
 }
 
@@ -273,22 +265,12 @@ static void execute_command(char* line) {
         }
     } else if (strcmp(argv[0], "threads") == 0) {
         cmd_threads();
-<<<<<<< Updated upstream
-        cmd_threads_dynamic();
-    } else if (strcmp(argv[0], "test_race") == 0) {
-        if (argc < 2) kprint("Penggunaan: test_race <on|off>\n");
-        else if (strcmp(argv[1], "on") == 0) cmd_test_race(true);
-        else cmd_test_race(false);
-    } else if (strcmp(argv[0], "demo_rr") == 0) {
-        cmd_demo_rr_dynamic();
-=======
     } else if (strcmp(argv[0], "race") == 0 || strcmp(argv[0], "test_race") == 0) {
         cmd_race(argc >= 2 ? argv[1] : NULL);
     } else if (strcmp(argv[0], "rr") == 0 || strcmp(argv[0], "demo_rr") == 0) {
         cmd_rr(argc >= 2 ? argv[1] : NULL, argc >= 3 ? argv[2] : NULL, argc >= 4 ? argv[3] : NULL);
     } else if (strcmp(argv[0], "demo") == 0 || strcmp(argv[0], "demo_thread") == 0) {
         cmd_demo_thread();
->>>>>>> Stashed changes
     } else if (strcmp(argv[0], "test_deadlock") == 0) {
         cmd_test_deadlock();
     } else if (strcmp(argv[0], "fix_dl") == 0) {
@@ -301,12 +283,12 @@ static void execute_command(char* line) {
 void kernel_main(void) {
     term_init();
     mm_init();
-    vfs_init();
     idt_init();
     scheduler_init();
     pit_init(100); // 100 Hz timer interrupt (10ms time slice)
     asm volatile("sti"); // Aktifkan hardware interrupts
 
+    vfs_init();
     mart_init();
     print_banner();
     wait_for_start_key();

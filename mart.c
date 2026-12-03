@@ -3,16 +3,86 @@
 static UserRole current_role = ROLE_KASIR;
 static Barang* head_barang = NULL;
 static int next_id = 1;
+static Mutex inventory_mutex;
+
+typedef enum {
+    MART_JOB_LIST,
+    MART_JOB_SEARCH,
+    MART_JOB_CREATE,
+    MART_JOB_UPDATE,
+    MART_JOB_DELETE,
+    MART_JOB_BUY
+} MartJobOperation;
+
+typedef enum {
+    MART_RESULT_FAILED,
+    MART_RESULT_OK,
+    MART_RESULT_NOT_FOUND,
+    MART_RESULT_OUT_OF_STOCK,
+    MART_RESULT_OUT_OF_MEMORY,
+    MART_RESULT_TOTAL_OVERFLOW
+} MartJobResult;
+
+typedef struct {
+    MartJobOperation operation;
+    int id;
+    int price;
+    int stock;
+    int quantity;
+    char text[32];
+    MartJobResult result;
+    int result_value;
+} MartJob;
+
+typedef char MartJobContextFits[sizeof(MartJob) <= THREAD_CONTEXT_SIZE ? 1 : -1];
+
+static Barang* find_barang_unlocked(int id) {
+    Barang* current = head_barang;
+    while (current && current->id != id) current = current->next;
+    return current;
+}
+
+static bool copy_item_name(char* destination, const char* source) {
+    if (!source) return false;
+    size_t length = strlen(source);
+    if (length == 0 || length >= sizeof(((Barang*)0)->nama)) return false;
+    for (size_t i = 0; i < length; i++) destination[i] = ascii_to_lower(source[i]);
+    destination[length] = '\0';
+    return true;
+}
+
+static bool add_barang_unlocked(const char* name, int price, int stock) {
+    if (next_id <= 0 || next_id == 2147483647) return false;
+    Barang* item = (Barang*)kmalloc(sizeof(Barang));
+    if (!item) return false;
+    item->id = next_id++;
+    copy_item_name(item->nama, name);
+    item->harga = price;
+    item->stok = stock;
+    item->next = NULL;
+
+    if (!head_barang) {
+        head_barang = item;
+    } else {
+        Barang* current = head_barang;
+        while (current->next) current = current->next;
+        current->next = item;
+    }
+    return true;
+}
 
 void mart_init(void) {
-    // Data awal minimarket (dialokasikan menggunakan kmalloc)
+    mutex_init(&inventory_mutex, "inventory_mutex");
     current_role = ROLE_MANAGER;
-    cmd_tambah_barang("Indomie_Goreng", 3500, 50);
-    cmd_tambah_barang("Aqua_600ml", 4000, 40);
-    cmd_tambah_barang("Kopi_Kapal_Api", 2000, 100);
-    cmd_tambah_barang("Beras_Sania_5kg", 72000, 15);
-    cmd_tambah_barang("Roti_Tawar_Sari", 15000, 20);
-    // Kembalikan default role ke Kasir untuk keamanan
+    head_barang = NULL;
+    next_id = 1;
+    if (!add_barang_unlocked("Indomie_Goreng", 3500, 50) ||
+        !add_barang_unlocked("Aqua_600ml", 4000, 40) ||
+        !add_barang_unlocked("Kopi_Kapal_Api", 2000, 100) ||
+        !add_barang_unlocked("Beras_Sania_5kg", 72000, 15) ||
+        !add_barang_unlocked("Roti_Tawar_Sari", 15000, 20)) {
+        kprint("[ERROR] Gagal memuat seluruh inventaris awal.\n");
+    }
     current_role = ROLE_KASIR;
 }
 
@@ -32,8 +102,6 @@ void cmd_login(const char* role_str) {
     term_set_color(15, 0);
 }
 
-<<<<<<< Updated upstream
-=======
 static int mart_job_entry(void* context) {
     MartJob* job = (MartJob*)context;
     job->result = MART_RESULT_FAILED;
@@ -156,184 +224,121 @@ static bool run_mart_job(MartJob* job, const char* job_type) {
     return job->result == MART_RESULT_OK;
 }
 
->>>>>>> Stashed changes
 void cmd_list_barang(void) {
-    kprint("=== KATALOG INVENTARIS SOS ===\n");
-    kprint("ID  | NAMA BARANG          | HARGA (Rp) | STOK\n");
-    kprint("----+----------------------+------------+------\n");
-    Barang* curr = head_barang;
-    if (!curr) {
-        kprint(" (Katalog kosong)\n");
-        return;
-    }
-    while (curr != NULL) {
-        kprint(" "); kprint_int(curr->id); kprint("  | ");
-        kprint(curr->nama);
-        int pad = 20 - (int)strlen(curr->nama);
-        while (pad-- > 0) kprint(" ");
-        kprint(" | ");
-        kprint_int(curr->harga);
-        kprint("       | ");
-        kprint_int(curr->stok);
-        kprint("\n");
-        curr = curr->next;
+    MartJob job = { 0 };
+    job.operation = MART_JOB_LIST;
+    if (!run_mart_job(&job, "MART_READ")) {
+        kprint("[MART_READ] Pekerjaan baca katalog gagal.\n");
     }
 }
 
 void cmd_cari_barang(const char* keyword) {
-    kprint("Hasil pencarian untuk '"); kprint(keyword); kprint("':\n");
-    Barang* curr = head_barang;
-    int found = 0;
-    while (curr != NULL) {
-        if (str_contains_icase(curr->nama, keyword)) {
-            kprint(" [ID "); kprint_int(curr->id); kprint("] ");
-            kprint(curr->nama);
-            kprint(" - Rp "); kprint_int(curr->harga);
-            kprint(" (Stok: "); kprint_int(curr->stok); kprint(")\n");
-            found++;
-        }
-        curr = curr->next;
+    MartJob job = { 0 };
+    size_t length = keyword ? strlen(keyword) : 0;
+    if (length == 0 || length >= sizeof(job.text)) {
+        kprint("[ERROR] Kata kunci pencarian tidak valid.\n");
+        return;
     }
-    if (found == 0) {
-        kprint(" -> Barang tidak ditemukan.\n");
-    } else {
-        thread_trace_crud_op("MART", "READ", keyword, 2);
+    job.operation = MART_JOB_SEARCH;
+    strcpy(job.text, keyword);
+    if (!run_mart_job(&job, "MART_READ")) {
+        kprint("[MART_READ] Pekerjaan pencarian gagal.\n");
     }
 }
 
-bool cmd_tambah_barang(const char* nama, int harga, int stok) {
-    // Syarat 8: Proteksi Hak Akses
+bool cmd_tambah_barang(const char* name, int price, int stock) {
     if (current_role != ROLE_MANAGER) {
         term_set_color(12, 0);
         kprint("[ACCESS DENIED] Hanya MANAGER yang boleh menambah barang! (Ketik 'login manager')\n");
         term_set_color(15, 0);
         return false;
     }
-    if (!nama || !nama[0] || strlen(nama) >= sizeof(((Barang*)0)->nama) || harga < 0 || stok < 0) {
+    if (!name || !name[0] || strlen(name) >= sizeof(((Barang*)0)->nama) || price < 0 || stock < 0) {
         kprint("[ERROR] Nama, harga, atau stok tidak valid.\n");
         return false;
     }
-
-    // Syarat 6: Alokasi Memori Dinamis dengan kmalloc
-    Barang* baru = (Barang*)kmalloc(sizeof(Barang));
-    if (baru == NULL) {
-        term_set_color(12, 0);
-        kprint("[ERROR] Out of Memory! Gagal menambah barang baru.\n");
-        term_set_color(15, 0);
+    MartJob job = { 0 };
+    job.operation = MART_JOB_CREATE;
+    job.price = price;
+    job.stock = stock;
+    strcpy(job.text, name);
+    if (!run_mart_job(&job, "MART_CREATE")) {
+        if (job.result == MART_RESULT_OUT_OF_MEMORY)
+            kprint("[ERROR] Out of Memory! Gagal menambah barang baru.\n");
         return false;
     }
-
-    baru->id = next_id++;
-    for (size_t i = 0; nama[i]; i++) baru->nama[i] = ascii_to_lower(nama[i]);
-    baru->nama[strlen(nama)] = '\0';
-    baru->harga = harga;
-    baru->stok = stok;
-    baru->next = NULL;
-
-    if (head_barang == NULL) {
-        head_barang = baru;
-    } else {
-        Barang* curr = head_barang;
-        while (curr->next != NULL) curr = curr->next;
-        curr->next = baru;
-    }
-    thread_trace_crud_op("MART", "CREATE", baru->nama, 4);
     return true;
 }
 
-bool cmd_ubah_barang(int id, const char* nama, int harga, int stok) {
+bool cmd_ubah_barang(int id, const char* name, int price, int stock) {
     if (current_role != ROLE_MANAGER) {
         kprint("[ACCESS DENIED] Hanya MANAGER yang boleh mengubah barang.\n");
         return false;
     }
-    if (!nama || !nama[0] || strlen(nama) >= sizeof(((Barang*)0)->nama) || harga < 0 || stok < 0) {
-        kprint("[ERROR] Nama, harga, atau stok tidak valid.\n");
+    if (id <= 0 || !name || !name[0] || strlen(name) >= sizeof(((Barang*)0)->nama) ||
+        price < 0 || stock < 0) {
+        kprint("[ERROR] ID, nama, harga, atau stok tidak valid.\n");
         return false;
     }
-    Barang* curr = head_barang;
-    while (curr && curr->id != id) curr = curr->next;
-    if (!curr) {
-        kprint("[INFO] Barang dengan ID tersebut tidak ditemukan.\n");
+    MartJob job = { 0 };
+    job.operation = MART_JOB_UPDATE;
+    job.id = id;
+    job.price = price;
+    job.stock = stock;
+    strcpy(job.text, name);
+    if (!run_mart_job(&job, "MART_UPDATE")) {
+        if (job.result == MART_RESULT_NOT_FOUND)
+            kprint("[INFO] Barang dengan ID tersebut tidak ditemukan.\n");
         return false;
     }
-    for (size_t i = 0; nama[i]; i++) curr->nama[i] = ascii_to_lower(nama[i]);
-    curr->nama[strlen(nama)] = '\0';
-    curr->harga = harga;
-    curr->stok = stok;
     kprint("[SUKSES] Data barang ID "); kprint_int(id); kprint(" berhasil diperbarui.\n");
-    thread_trace_crud_op("MART", "UPDATE", curr->nama, 3);
     return true;
 }
 
 bool cmd_hapus_barang(int id) {
-    // Syarat 8: Proteksi Hak Akses
     if (current_role != ROLE_MANAGER) {
         term_set_color(12, 0);
         kprint("[ACCESS DENIED] Hanya MANAGER yang boleh menghapus barang!\n");
         term_set_color(15, 0);
         return false;
     }
-
-    Barang* curr = head_barang;
-    Barang* prev = NULL;
-    while (curr != NULL) {
-        if (curr->id == id) {
-            char deleted_name[32];
-            strcpy(deleted_name, curr->nama);
-
-            if (prev == NULL) head_barang = curr->next;
-            else prev->next = curr->next;
-
-            // Syarat 6: Pelepasan memori dengan kfree
-            kfree(curr);
-            term_set_color(10, 0);
-            kprint("[SUKSES] Barang ID "); kprint_int(id); kprint(" dihapus & memori dibebaskan (kfree).\n");
-            term_set_color(15, 0);
-            thread_trace_crud_op("MART", "DELETE", deleted_name, 3);
-            return true;
-        }
-        prev = curr;
-        curr = curr->next;
+    if (id <= 0) {
+        kprint("[ERROR] ID barang tidak valid.\n");
+        return false;
     }
-    kprint("[INFO] Barang dengan ID tersebut tidak ditemukan.\n");
-    return false;
+    MartJob job = { 0 };
+    job.operation = MART_JOB_DELETE;
+    job.id = id;
+    if (!run_mart_job(&job, "MART_DELETE")) {
+        if (job.result == MART_RESULT_NOT_FOUND)
+            kprint("[INFO] Barang dengan ID tersebut tidak ditemukan.\n");
+        return false;
+    }
+    term_set_color(10, 0);
+    kprint("[SUKSES] Barang ID "); kprint_int(id); kprint(" dihapus & memori dibebaskan (kfree).\n");
+    term_set_color(15, 0);
+    return true;
 }
 
-void cmd_beli_barang(int id, int qty) {
-    if (id <= 0 || qty <= 0) {
+void cmd_beli_barang(int id, int quantity) {
+    if (id <= 0 || quantity <= 0) {
         kprint("[KASIR] ID dan jumlah harus lebih besar dari nol.\n");
         return;
     }
-    Barang* curr = head_barang;
-    while (curr != NULL) {
-        if (curr->id == id) {
-            if (curr->stok < qty) {
-                kprint("[KASIR] Stok tidak mencukupi!\n");
-                return;
-            }
-            int stok_awal = curr->stok;
-            curr->stok -= qty;
-            int total = curr->harga * qty;
-            kprint("[STRUK] Terjual: "); kprint(curr->nama);
-            kprint(" x"); kprint_int(qty);
-            kprint(" = Rp "); kprint_int(total); kprint("\n");
-            kprint("[STOK] "); kprint_int(stok_awal); kprint(" -> "); kprint_int(curr->stok); kprint("\n");
-
-            // Syarat 7: Update file struk.txt di VFS RAMDisk otomatis
-            if (vfs_update("struk.txt", curr->nama))
-                kprint("[VFS] struk.txt diperbarui. Gunakan 'vfs_read struk.txt' untuk melihatnya.\n");
-            else
-                kprint("[VFS] Gagal memperbarui struk.txt. Buat kembali dengan vfs_create.\n");
-            thread_trace_crud_op("MART", "BUY_UPD", curr->nama, 4);
-            return;
-        }
-        curr = curr->next;
+    MartJob job = { 0 };
+    job.operation = MART_JOB_BUY;
+    job.id = id;
+    job.quantity = quantity;
+    if (!run_mart_job(&job, "MART_BUY")) {
+        if (job.result == MART_RESULT_NOT_FOUND)
+            kprint("[KASIR] ID Barang tidak ditemukan.\n");
+        else if (job.result == MART_RESULT_OUT_OF_STOCK)
+            kprint("[KASIR] Stok tidak mencukupi!\n");
+        else if (job.result == MART_RESULT_TOTAL_OVERFLOW)
+            kprint("[KASIR] Total transaksi terlalu besar.\n");
+        return;
     }
-<<<<<<< Updated upstream
-    kprint("[KASIR] ID Barang tidak ditemukan.\n");
-=======
     kprint("[STRUK] Terjual: "); kprint(job.text);
     kprint(" x"); kprint_int(quantity);
     kprint(" = Rp "); kprint_int(job.result_value); kprint("\n");
->>>>>>> Stashed changes
 }

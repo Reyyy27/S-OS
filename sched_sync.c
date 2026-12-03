@@ -66,31 +66,6 @@ void pit_init(uint32_t freq) {
 // ==========================================
 // THREAD MANAGEMENT & ROUND-ROBIN SCHEDULER
 // ==========================================
-<<<<<<< Updated upstream
-#define MAX_THREADS 8
-#define RR_QUANTUM_TICKS 4
-#define RR_DEMO_TASKS 4
-#define RR_DEMO_HISTORY 32
-#define THREAD_STATE_HISTORY 12
-static TCB threads[MAX_THREADS];
-static ThreadState state_history[MAX_THREADS][THREAD_STATE_HISTORY];
-static uint8_t state_history_count[MAX_THREADS];
-static int current_tid = 0;
-static volatile uint32_t system_ticks = 0;
-static uint32_t quantum_ticks = 0;
-static bool rr_demo_active = false;
-static volatile int rr_demo_finished;
-static int rr_demo_tids[RR_DEMO_TASKS];
-static volatile uint32_t rr_task_ticks[MAX_THREADS];
-static uint32_t rr_history_tid[RR_DEMO_HISTORY];
-static uint32_t rr_history_quantum[RR_DEMO_HISTORY];
-static uint32_t rr_history_count = 0;
-static uint32_t rr_dynamic_bursts[RR_DEMO_TASKS] = { 5, 8, 4, 10 };
-
-static int rr_demo_index(int tid) {
-    for (int i = 0; i < RR_DEMO_TASKS; i++) {
-        if (rr_demo_tids[i] == tid) return i;
-=======
 #define RR_QUANTUM_TICKS 3          // 3 tick x 10 ms = 30 ms per giliran
 #define THREAD_STATE_HISTORY 64
 #define THREAD_TABLE_ROWS 5            // tabel "threads" paling banyak 5 baris
@@ -202,18 +177,10 @@ static bool copy_thread_text(char* destination, size_t capacity, const char* sou
 static int find_thread_slot(int tid) {
     for (int slot = 0; slot < THREAD_MAX_THREADS; slot++) {
         if (threads[slot].name[0] && threads[slot].tid == tid) return slot;
->>>>>>> Stashed changes
     }
     return -1;
 }
 
-<<<<<<< Updated upstream
-static void rr_record_quantum(int tid, uint32_t ticks) {
-    if (rr_history_count < RR_DEMO_HISTORY) {
-        rr_history_tid[rr_history_count] = (uint32_t)tid;
-        rr_history_quantum[rr_history_count] = ticks;
-        rr_history_count++;
-=======
 static void archive_thread_slot(int slot) {
     if (threads[slot].tid <= 0) return;
 
@@ -232,20 +199,11 @@ static void archive_thread_slot(int slot) {
         record->states[i] = state_history[slot][i];
         record->ticks[i]  = state_history_tick[slot][i];
         record->notes[i]  = state_history_note[slot][i];
->>>>>>> Stashed changes
     }
+    completed_history_next = (index + 1) % THREAD_COMPLETED_HISTORY;
+    if (completed_history_count < THREAD_COMPLETED_HISTORY) completed_history_count++;
 }
 
-<<<<<<< Updated upstream
-static void set_thread_state(int tid, ThreadState state) {
-    if (tid < 0 || tid >= MAX_THREADS) return;
-    if (threads[tid].state != state) {
-        if (state_history_count[tid] >= THREAD_STATE_HISTORY) {
-            for (int j = 1; j < THREAD_STATE_HISTORY; j++) {
-                state_history[tid][j - 1] = state_history[tid][j];
-            }
-            state_history_count[tid] = THREAD_STATE_HISTORY - 1;
-=======
 // Catat perubahan status + waktu (tick) + alasan. Dipanggil hanya saat interrupt nonaktif.
 static void set_thread_state_note(int slot, ThreadState state, const char* note) {
     if (slot < 0 || slot >= THREAD_MAX_THREADS) return;
@@ -256,20 +214,15 @@ static void set_thread_state_note(int slot, ThreadState state, const char* note)
             state_history[slot][i - 1]      = state_history[slot][i];
             state_history_tick[slot][i - 1] = state_history_tick[slot][i];
             state_history_note[slot][i - 1] = state_history_note[slot][i];
->>>>>>> Stashed changes
         }
-        state_history[tid][state_history_count[tid]++] = state;
+        state_history_count[slot] = THREAD_STATE_HISTORY - 1;
     }
-<<<<<<< Updated upstream
-    threads[tid].state = state;
-=======
     uint8_t idx = state_history_count[slot]++;
     state_history[slot][idx]      = state;
     state_history_tick[slot][idx] = system_ticks;
     state_history_note[slot][idx] = note;
     threads[slot].state = state;
     if (state == THREAD_TERMINATED) archive_thread_slot(slot);
->>>>>>> Stashed changes
 }
 
 static void set_thread_state(int slot, ThreadState state) {
@@ -279,23 +232,21 @@ static void set_thread_state(int slot, ThreadState state) {
 }
 
 static void thread_exit(void) {
-    asm volatile("cli");
-    set_thread_state(current_tid, THREAD_TERMINATED);
-    threads[current_tid].active = false;
-    asm volatile("sti");
-    while (1) {
-        thread_yield();
+    uint32_t flags = irq_save_disable();
+    threads[current_slot].active = false;
+    set_thread_state(current_slot, THREAD_TERMINATED);
+    irq_restore(flags);
+    while (1) thread_yield();
+}
+
+static void thread_context_worker(void) {
+    TCB* thread = &threads[current_slot];
+    if (thread->context_entry) {
+        thread->result_code = thread->context_entry(thread->context_words);
     }
 }
 
 void scheduler_init(void) {
-<<<<<<< Updated upstream
-    for (int i = 0; i < MAX_THREADS; i++) {
-        threads[i].active = false;
-        threads[i].state = THREAD_TERMINATED;
-        state_history_count[i] = 0;
-        threads[i].wait_reason = "-";
-=======
     for (int slot = 0; slot < THREAD_MAX_THREADS; slot++) {
         threads[slot].tid = -1;
         threads[slot].name[0] = '\0';
@@ -312,21 +263,15 @@ void scheduler_init(void) {
         state_history_count[slot] = 0;
         thread_wake_ticks[slot] = 0;
         threads[slot].wait_reason = "-";
->>>>>>> Stashed changes
     }
     threads[0].tid = 0;
     strcpy(threads[0].name, "Shell_Utama");
-    set_thread_state(0, THREAD_RUNNING);
+    strcpy(threads[0].job_type, "SHELL");
     threads[0].active = true;
     threads[0].wait_reason = "-";
-    current_tid = 0;
+    current_slot = 0;
+    next_tid = 1;
     quantum_ticks = 0;
-<<<<<<< Updated upstream
-}
-
-int thread_create(const char* name, void (*entry)(void)) {
-    asm volatile("cli");
-=======
     completed_history_next = 0;
     completed_history_count = 0;
     rr_trace_count = 0;
@@ -345,26 +290,22 @@ static int thread_create_internal(const char* name, const char* job_type,
     }
 
     uint32_t flags = irq_save_disable();
->>>>>>> Stashed changes
     int slot = -1;
-    for (int i = 1; i < MAX_THREADS; i++) {
+    for (int i = 1; i < THREAD_MAX_THREADS; i++) {
         if (!threads[i].active && threads[i].state == THREAD_TERMINATED) {
             slot = i;
             break;
         }
     }
-    if (slot == -1) {
-        asm volatile("sti");
+    if (slot < 0 || next_tid > 0x7FFFFFFFU) {
+        irq_restore(flags);
         return -1;
     }
 
-    threads[slot].tid = slot;
-    strcpy(threads[slot].name, name);
+    threads[slot].tid = (int)next_tid++;
+    copy_thread_text(threads[slot].name, sizeof(threads[slot].name), name);
+    copy_thread_text(threads[slot].job_type, sizeof(threads[slot].job_type), job_type);
     state_history_count[slot] = 0;
-<<<<<<< Updated upstream
-    set_thread_state(slot, THREAD_NEW);
-    threads[slot].wait_reason = "-";
-=======
     thread_wake_ticks[slot] = 0;
     threads[slot].cpu_ticks = 0;
     threads[slot].turns = 0;
@@ -381,18 +322,12 @@ static int thread_create_internal(const char* name, const char* job_type,
         ((uint8_t*)threads[slot].context_words)[i] = ((const uint8_t*)context)[i];
     }
     set_thread_state_note(slot, THREAD_NEW, "thread dibuat");
->>>>>>> Stashed changes
 
+    void (*start)(void) = context_entry ? thread_context_worker : entry;
     uint32_t* sp = (uint32_t*)(threads[slot].stack + sizeof(threads[slot].stack));
     *(--sp) = (uint32_t)thread_exit;
     *(--sp) = 0x00000202;
     *(--sp) = 0x08;
-<<<<<<< Updated upstream
-    *(--sp) = (uint32_t)entry;
-
-    for (int r = 0; r < 8; r++) {
-        *(--sp) = 0;
-=======
     *(--sp) = (uint32_t)start;
     for (int i = 0; i < 8; i++) *(--sp) = 0;
     threads[slot].esp = (uint32_t)sp;
@@ -426,23 +361,32 @@ int thread_available_slots(void) {
 bool thread_join(int tid, void* context_out, size_t context_size) {
     if ((context_out && context_size > THREAD_CONTEXT_SIZE) || (!context_out && context_size != 0)) {
         return false;
->>>>>>> Stashed changes
     }
 
-    threads[slot].esp = (uint32_t)sp;
-    set_thread_state(slot, THREAD_READY);
-    threads[slot].active = true;
-    asm volatile("sti");
-    return slot;
+    for (;;) {
+        uint32_t flags = irq_save_disable();
+        int slot = find_thread_slot(tid);
+        if (slot < 0) {
+            irq_restore(flags);
+            return false;
+        }
+        if (!threads[slot].active && threads[slot].state == THREAD_TERMINATED) {
+            bool valid_size = !context_out || context_size == threads[slot].context_size;
+            if (valid_size && context_out) {
+                for (size_t i = 0; i < context_size; i++) {
+                    ((uint8_t*)context_out)[i] = ((const uint8_t*)threads[slot].context_words)[i];
+                }
+            }
+            irq_restore(flags);
+            return valid_size;
+        }
+        irq_restore(flags);
+        thread_yield();
+    }
 }
 
 // Inti Round Robin: pilih thread READY berikutnya secara melingkar.
 static uint32_t schedule_next(uint32_t old_esp) {
-<<<<<<< Updated upstream
-    threads[current_tid].esp = old_esp;
-    if (threads[current_tid].state == THREAD_RUNNING) {
-        set_thread_state(current_tid, THREAD_READY);
-=======
     const char* note = pending_note;
     pending_note = NULL;
 
@@ -467,27 +411,17 @@ static uint32_t schedule_next(uint32_t old_esp) {
     threads[current_slot].esp = old_esp;
     if (threads[current_slot].state == THREAD_RUNNING) {
         set_thread_state_note(current_slot, THREAD_READY, note ? note : "yield (melepas CPU)");
->>>>>>> Stashed changes
     }
 
-    int next = current_tid;
-    for (int i = 1; i <= MAX_THREADS; i++) {
-        int idx = (current_tid + i) % MAX_THREADS;
-        if (threads[idx].active && threads[idx].state == THREAD_READY) {
-            next = idx;
+    int next = current_slot;
+    for (int offset = 1; offset <= THREAD_MAX_THREADS; offset++) {
+        int slot = (current_slot + offset) % THREAD_MAX_THREADS;
+        if (threads[slot].active && threads[slot].state == THREAD_READY) {
+            next = slot;
             break;
         }
     }
 
-<<<<<<< Updated upstream
-    current_tid = next;
-    set_thread_state(current_tid, THREAD_RUNNING);
-    quantum_ticks = 0;
-    return threads[current_tid].esp;
-}
-
-// IRQ0: satu tick PIT = 10 ms. Thread diberi quantum tetap 3 tick (30 ms).
-=======
     current_slot = next;
     set_thread_state_note(current_slot, THREAD_RUNNING, "dispatcher memberi CPU");
     threads[current_slot].turns++;
@@ -508,7 +442,6 @@ static void wake_sleeping_threads(void) {
 }
 
 // Dipanggil dari IRQ0 (irq0_stub di boot.asm) setiap 10 ms.
->>>>>>> Stashed changes
 uint32_t timer_handler_c(uint32_t old_esp) {
     system_ticks++;
 
@@ -521,31 +454,14 @@ uint32_t timer_handler_c(uint32_t old_esp) {
     }
 
     outb(0x20, 0x20);
+    wake_sleeping_threads();
 
-    int demo_index = rr_demo_active ? rr_demo_index(current_tid) : -1;
-    uint32_t quantum_limit = RR_QUANTUM_TICKS;
+    if (!threads[current_slot].active || threads[current_slot].state != THREAD_RUNNING) {
+        return schedule_next(old_esp);
+    }
+
+    threads[current_slot].cpu_ticks++;
     quantum_ticks++;
-<<<<<<< Updated upstream
-    if (demo_index >= 0) {
-        rr_task_ticks[current_tid]++;
-        if (rr_task_ticks[current_tid] >= rr_dynamic_bursts[demo_index]) {
-            rr_record_quantum(current_tid, quantum_ticks);
-            set_thread_state(current_tid, THREAD_TERMINATED);
-            threads[current_tid].active = false;
-            rr_demo_finished++;
-            return schedule_next(old_esp);
-        }
-    }
-    if (quantum_ticks < quantum_limit && threads[current_tid].active &&
-        threads[current_tid].state == THREAD_RUNNING) {
-        threads[current_tid].esp = old_esp;
-        return old_esp;
-    }
-
-    if (demo_index >= 0) {
-        rr_record_quantum(current_tid, quantum_ticks);
-    }
-=======
     if (quantum_ticks < RR_QUANTUM_TICKS) {
         threads[current_slot].esp = old_esp;
         return old_esp;
@@ -564,7 +480,6 @@ uint32_t timer_handler_c(uint32_t old_esp) {
     // Kuantum habis -> PREEMPT paksa, thread tidak diminta melepas CPU.
     threads[current_slot].preempts++;
     pending_note = "kuantum habis (preempt PIT)";
->>>>>>> Stashed changes
     return schedule_next(old_esp);
 }
 
@@ -577,27 +492,29 @@ void thread_yield(void) {
 }
 
 void thread_sleep_ticks(int ticks) {
-    uint32_t eflags;
-    asm volatile("pushfl; popl %0" : "=r"(eflags));
-    if ((eflags & 0x200) == 0) {
+    uint32_t flags;
+    asm volatile("pushfl; popl %0" : "=r"(flags));
+    if ((flags & 0x200) == 0 || ticks <= 0) return;
+
+    if (current_slot == 0) {
+        uint32_t target = system_ticks + (uint32_t)ticks;
+        while ((int32_t)(system_ticks - target) < 0) thread_yield();
         return;
     }
-    uint32_t target = system_ticks + (uint32_t)ticks;
-    while (system_ticks < target) {
-        thread_yield();
-    }
+
+    flags = irq_save_disable();
+    thread_wake_ticks[current_slot] = system_ticks + (uint32_t)ticks;
+    threads[current_slot].wait_reason = timer_wait_reason;
+    set_thread_state(current_slot, THREAD_WAITING);
+    irq_restore(flags);
+    thread_yield();
 }
 
-<<<<<<< Updated upstream
-static const char* state_to_str(ThreadState s) {
-    switch (s) {
-=======
 // ==========================================
 // TAMPILAN: HELPER CETAK
 // ==========================================
 static const char* state_to_str(ThreadState state) {
     switch (state) {
->>>>>>> Stashed changes
         case THREAD_NEW: return "NEW";
         case THREAD_READY: return "READY";
         case THREAD_RUNNING: return "RUNNING";
@@ -607,37 +524,6 @@ static const char* state_to_str(ThreadState state) {
     }
 }
 
-<<<<<<< Updated upstream
-void cmd_threads(void) {
-    kprint("=== DAFTAR KERNEL THREAD (ROUND-ROBIN SCHEDULER) ===\n");
-    kprint("TID | NAMA THREAD          | STATUS     | KETERANGAN\n");
-    kprint("----+----------------------+------------+--------------------\n");
-    for (int i = 0; i < MAX_THREADS; i++) {
-        if (threads[i].active || (threads[i].name[0] != '\0' && threads[i].state != THREAD_TERMINATED)) {
-            kprint(" "); kprint_int(threads[i].tid); kprint("  | ");
-            kprint(threads[i].name);
-            int pad = 20 - (int)strlen(threads[i].name);
-            while (pad-- > 0) kprint(" ");
-            kprint(" | ");
-            kprint(state_to_str(threads[i].state));
-            pad = 10 - (int)strlen(state_to_str(threads[i].state));
-            while (pad-- > 0) kprint(" ");
-            kprint(" | ");
-            kprint(threads[i].wait_reason);
-            kprint("\n");
-            kprint("     Siklus: ");
-            if (state_history_count[i] == 0) {
-                kprint(state_to_str(threads[i].state));
-            } else {
-                for (int j = 0; j < state_history_count[i]; j++) {
-                    if (j > 0) kprint(" -> ");
-                    kprint(state_to_str(state_history[i][j]));
-                }
-            }
-            kprint("\n");
-        }
-    }
-=======
 static void uint_to_str(uint32_t v, char* out) {
     char tmp[12];
     int n = 0;
@@ -772,7 +658,6 @@ void cmd_threads(void) {
     kprint("GIL = berapa kali thread mendapat giliran CPU.");
     if (hidden > 0) { kprint(" ("); kprint_uint((uint32_t)hidden); kprint(" baris lain disembunyikan)"); }
     kprint("\n");
->>>>>>> Stashed changes
 }
 
 // ==========================================
@@ -786,20 +671,9 @@ void mutex_init(Mutex* m, const char* name) {
 
 void mutex_lock(Mutex* m) {
     while (1) {
-        asm volatile("cli");
+        uint32_t flags = irq_save_disable();
         if (m->locked == 0) {
             m->locked = 1;
-<<<<<<< Updated upstream
-            m->owner_tid = current_tid;
-            set_thread_state(current_tid, THREAD_RUNNING);
-            threads[current_tid].wait_reason = "-";
-            asm volatile("sti");
-            return;
-        }
-        set_thread_state(current_tid, THREAD_WAITING);
-        threads[current_tid].wait_reason = m->name;
-        asm volatile("sti");
-=======
             m->owner_tid = threads[current_slot].tid;
             if (threads[current_slot].state == THREAD_WAITING) {
                 set_thread_state_note(current_slot, THREAD_RUNNING, "mutex didapat");
@@ -811,24 +685,16 @@ void mutex_lock(Mutex* m) {
         threads[current_slot].wait_reason = m->name;
         set_thread_state(current_slot, THREAD_WAITING);
         irq_restore(flags);
->>>>>>> Stashed changes
         thread_yield();
     }
 }
 
 void mutex_unlock(Mutex* m) {
-    asm volatile("cli");
-    if (m->owner_tid == current_tid) {
+    uint32_t flags = irq_save_disable();
+    bool released = false;
+    if (m->owner_tid == threads[current_slot].tid) {
         m->locked = 0;
         m->owner_tid = -1;
-<<<<<<< Updated upstream
-    }
-    for (int i = 0; i < MAX_THREADS; i++) {
-        if (threads[i].active && threads[i].state == THREAD_WAITING &&
-            threads[i].wait_reason == m->name) {
-            set_thread_state(i, THREAD_READY);
-            threads[i].wait_reason = "-";
-=======
         released = true;
     }
     if (released) {
@@ -838,10 +704,9 @@ void mutex_unlock(Mutex* m) {
                 set_thread_state_note(i, THREAD_READY, "mutex dilepas, bangun");
                 threads[i].wait_reason = "-";
             }
->>>>>>> Stashed changes
         }
     }
-    asm volatile("sti");
+    irq_restore(flags);
 }
 
 // ==========================================
@@ -883,15 +748,6 @@ static void rr_print_colored(int idx, const char* text) {
     term_set_color(15, 0);
 }
 
-<<<<<<< Updated upstream
-        int temp = shared_stok_promo;
-        if (i % 5 == 0) {
-            rr_dynamic_record_turn(current_tid, threads[current_tid].name,
-                                   "RMW_YIELD:stok_promo", 1, 2, "READY");
-            thread_yield();
-        }
-        shared_stok_promo = temp - 1;
-=======
 // Satu "ronde" pekerjaan nyata. Hasil selalu sama; bila context switch merusak register
 // atau stack, hasil akhir akan salah (dicek saat kesimpulan).
 static void rr_compute_round(int idx) {
@@ -927,7 +783,6 @@ static void rr_compute_round(int idx) {
         rr_result[2] = a;
     }
 }
->>>>>>> Stashed changes
 
 // Badan task: terus menghitung selama CPU yang terpakai (cpu_ticks) belum mencapai
 // burst. Task TIDAK mencetak apa pun dan TIDAK yield; ia hanya bekerja sampai timer
@@ -943,13 +798,6 @@ static void rr_task_a(void) { rr_task_body(0); }
 static void rr_task_b(void) { rr_task_body(1); }
 static void rr_task_c(void) { rr_task_body(2); }
 
-<<<<<<< Updated upstream
-    kprint(use_mutex ? "[TEST RACE - DENGAN MUTEX] " : "[TEST RACE - TANPA MUTEX] ");
-    kprint("Stok awal = 1000. Kasir 1 & Kasir 2 masing-masing potong 500...\n");
-
-    thread_create("Kasir_1_Race", worker_kasir_race);
-    thread_create("Kasir_2_Race", worker_kasir_race);
-=======
 // Cetak urutan huruf task, tiap huruf diberi warna masing-masing.
 static void rr_print_sequence(const uint8_t* seq, int n) {
     for (int i = 0; i < n; i++) {
@@ -1065,7 +913,6 @@ static void rr_report_countdown(uint32_t count, const uint32_t burst[],
     }
     tbl_border(W, 6);
 }
->>>>>>> Stashed changes
 
 static void rr_print_conclusion(uint32_t total_turns, uint32_t preempts,
                                 const uint8_t done_order[], int done_n) {
@@ -1106,70 +953,6 @@ static void rr_print_conclusion(uint32_t total_turns, uint32_t preempts,
     term_set_color(15, 0);
 }
 
-<<<<<<< Updated upstream
-// ==========================================
-// DEMO ROUND-ROBIN TERLIHAT DI LAYAR
-// ==========================================
-static volatile int rr_demo_stop;
-
-static void rr_demo_worker(void) {
-    volatile uint32_t work = 0;
-    while (!rr_demo_stop) work++;
-    rr_demo_finished++;
-}
-
-static void rr_task_a(void) { rr_demo_worker(); }
-static void rr_task_b(void) { rr_demo_worker(); }
-static void rr_task_c(void) { rr_demo_worker(); }
-static void rr_task_d(void) { rr_demo_worker(); }
-
-void cmd_demo_round_robin(void) {
-    static const char* names[] = { "Task_A", "Task_B", "Task_C", "Task_D" };
-    static const char* labels[] = { "A", "B", "C", "D" };
-    static void (*entries[])(void) = { rr_task_a, rr_task_b, rr_task_c, rr_task_d };
-    int created = 0;
-    rr_demo_stop = 0;
-    rr_demo_finished = 0;
-    rr_demo_active = false;
-    rr_history_count = 0;
-    for (int i = 0; i < MAX_THREADS; i++) {
-        rr_task_ticks[i] = 0;
-    }
-    for (int i = 0; i < RR_DEMO_TASKS; i++) rr_demo_tids[i] = -1;
-
-    kprint("[DEMO ROUND-ROBIN] Quantum tetap 3 tick; kebutuhan CPU: A=5, B=8, C=4, D=10 tick.\n");
-    for (int i = 0; i < 4; i++) {
-        int tid = thread_create(names[i], entries[i]);
-        if (tid < 0) {
-            rr_demo_stop = 1;
-            kprint("[DEMO] Slot thread tidak cukup; menghentikan task yang sudah dibuat.\n");
-            break;
-        }
-        rr_demo_tids[i] = tid;
-        created++;
-    }
-    if (created == RR_DEMO_TASKS) rr_demo_active = true;
-    while (rr_demo_finished < created) thread_yield();
-    rr_demo_active = false;
-
-    kprint("\n=== HISTORI ROUND-ROBIN (sisa CPU dalam tick) ===\n");
-    uint32_t remaining[RR_DEMO_TASKS];
-    for (int i = 0; i < RR_DEMO_TASKS; i++) remaining[i] = rr_dynamic_bursts[i];
-    for (uint32_t i = 0; i < rr_history_count; i++) {
-        int task = -1;
-        for (int j = 0; j < RR_DEMO_TASKS; j++) {
-            if (rr_demo_tids[j] == (int)rr_history_tid[i]) task = j;
-        }
-        if (task >= 0) {
-            if (rr_history_quantum[i] >= remaining[task]) remaining[task] = 0;
-            else remaining[task] -= rr_history_quantum[i];
-            kprint("Giliran "); kprint_int((int)i + 1);
-            kprint(": Task_"); kprint(labels[task]);
-            kprint(" memakai "); kprint_int((int)rr_history_quantum[i]);
-            kprint(" tick; sisa "); kprint_int((int)remaining[task]);
-            kprint(" tick; status ");
-            kprint(remaining[task] == 0 ? "TERMINATED\n" : "READY\n");
-=======
 static void rr_run(const uint32_t burst[RR_TASK_COUNT]) {
     rr_print_intro(burst);
 
@@ -1467,7 +1250,6 @@ static int race_run(bool use_mutex) {
                            : (slot_i >= 0 ? state_to_str(threads[slot_i].state) : "-");
             for (const char* q = st; *q; q++) out[on++] = *q;
             out[on] = '\0';
->>>>>>> Stashed changes
         }
         tbl_cell_int(check, RW[0]);
         tbl_cell(w, RW[1], true);
@@ -1476,10 +1258,6 @@ static int race_run(bool use_mutex) {
         tbl_cell(p2, RW[4], false);
         tbl_end();
     }
-<<<<<<< Updated upstream
-    kprint("Quantum maksimum setiap giliran 3 tick (30 ms); task selesai saat sisa CPU 0.\n");
-    kprint("[DEMO] Selesai.\n");
-=======
     tbl_border(RW, 5);
     thread_join(t1, NULL, 0);
     thread_join(t2, NULL, 0);
@@ -1535,7 +1313,6 @@ void cmd_race(const char* mode) {
         term_set_color(15, 0);
         tbl_border(SW, 4);
     }
->>>>>>> Stashed changes
 }
 
 // ==========================================
@@ -1549,8 +1326,9 @@ static const char* deadlock_thread_names[2] = { "Kasir1_DL", "Kasir2_DL" };
 
 static bool deadlock_thread_active(int index) {
     int tid = deadlock_tids[index];
-    return tid > 0 && tid < MAX_THREADS && threads[tid].active &&
-        strcmp(threads[tid].name, deadlock_thread_names[index]) == 0;
+    int slot = find_thread_slot(tid);
+    return slot > 0 && threads[slot].active &&
+        strcmp(threads[slot].name, deadlock_thread_names[index]) == 0;
 }
 
 static void kasir1_deadlock(void) {
@@ -1581,10 +1359,27 @@ void cmd_test_deadlock(void) {
 
     mutex_init(&mutex_edc, "mutex_edc");
     mutex_init(&mutex_printer, "mutex_printer");
+    if (thread_available_slots() < 2) {
+        kprint("[THREAD ERROR] Slot kernel tidak cukup untuk simulasi deadlock.\n");
+        return;
+    }
 
     kprint("[SIMULASI DEADLOCK] Menjalankan Kasir 1 & Kasir 2 dengan urutan kunci berlawanan...\n");
     deadlock_tids[0] = thread_create("Kasir1_DL", kasir1_deadlock);
     deadlock_tids[1] = thread_create("Kasir2_DL", kasir2_deadlock);
+    if (deadlock_tids[0] < 0 || deadlock_tids[1] < 0) {
+        kprint("[THREAD ERROR] Gagal membuat kedua thread deadlock.\n");
+        if (deadlock_tids[0] > 0) {
+            int slot = find_thread_slot(deadlock_tids[0]);
+            while (slot >= 0 && threads[slot].active &&
+                   strcmp(threads[slot].name, deadlock_thread_names[0]) == 0 &&
+                   threads[slot].state != THREAD_WAITING) {
+                thread_yield();
+                slot = find_thread_slot(deadlock_tids[0]);
+            }
+        }
+        return;
+    }
 
     thread_sleep_ticks(15);
     term_set_color(14, 0);
@@ -1606,13 +1401,14 @@ static void kasir_ordered_lock(void) {
 void cmd_fix_deadlock(void) {
     int terminated = 0;
 
-    asm volatile("cli");
+    uint32_t flags = irq_save_disable();
     for (int i = 0; i < 2; i++) {
         int tid = deadlock_tids[i];
+        int slot = find_thread_slot(tid);
         if (deadlock_thread_active(i)) {
-            threads[tid].active = false;
-            set_thread_state(tid, THREAD_TERMINATED);
-            threads[tid].wait_reason = "-";
+            threads[slot].active = false;
+            set_thread_state(slot, THREAD_TERMINATED);
+            threads[slot].wait_reason = "-";
             terminated++;
         }
         deadlock_tids[i] = -1;
@@ -1620,7 +1416,7 @@ void cmd_fix_deadlock(void) {
 
     mutex_init(&mutex_edc, "mutex_edc");
     mutex_init(&mutex_printer, "mutex_printer");
-    asm volatile("sti");
+    irq_restore(flags);
 
     if (terminated == 0) {
         kprint("[INFO] Tidak ada thread kasir deadlock yang aktif untuk dihentikan.\n");
@@ -1636,240 +1432,4 @@ void cmd_fix_deadlock(void) {
     kprint_int(fix_done);
     kprint("\n");
     term_set_color(15, 0);
-<<<<<<< Updated upstream
-}
-
-// ==========================================
-// EKSTENSI DINAMIS THREAD & ROUND-ROBIN (4 SLOT + KFREE)
-// ==========================================
-#define MAX_DYN_THREADS 4
-#define MAX_DYN_RR_LOGS 12
-
-static DynThreadRecord* dyn_thread_head = NULL;
-static DynRRTurnLog* dyn_rr_log_head = NULL;
-static int dyn_next_tid = 1;
-static volatile uint32_t dyn_active_burst = 0;
-static volatile int dyn_current_tid = -1;
-static char dyn_current_name[32];
-static char dyn_current_detail[48];
-static volatile bool dyn_trace_active = false;
-static bool dyn_boot_phase = true;
-
-static void dyn_prune_rr_logs(size_t max_keep) {
-    size_t count = 0;
-    DynRRTurnLog* p = dyn_rr_log_head;
-    while (p) {
-        count++;
-        p = p->next;
-    }
-    while (count > max_keep && dyn_rr_log_head) {
-        DynRRTurnLog* old = dyn_rr_log_head;
-        dyn_rr_log_head = old->next;
-        kfree(old);
-        count--;
-    }
-}
-
-static void dyn_prune_to_limit(size_t max_keep) {
-    size_t count = 0;
-    DynThreadRecord* p = dyn_thread_head;
-    while (p) {
-        count++;
-        p = p->next;
-    }
-    while (count > max_keep && dyn_thread_head) {
-        DynThreadRecord* prev = NULL;
-        DynThreadRecord* curr = dyn_thread_head;
-        while (curr->next) {
-            prev = curr;
-            curr = curr->next;
-        }
-        if (prev) prev->next = NULL;
-        else dyn_thread_head = NULL;
-        kfree(curr);
-        count--;
-    }
-}
-
-static void dyn_append_rr_log(int tid, const char* name, const char* detail,
-                              uint32_t q_used, uint32_t rem_ticks, const char* st_str) {
-    DynRRTurnLog* node = (DynRRTurnLog*)kmalloc(sizeof(DynRRTurnLog));
-    if (!node) return;
-    node->tid = tid;
-    strcpy(node->name, name);
-    strcpy(node->op_detail, detail);
-    node->quantum_used = q_used;
-    node->remaining_ticks = rem_ticks;
-    node->status_str = st_str;
-    node->next = NULL;
-
-    if (!dyn_rr_log_head) {
-        dyn_rr_log_head = node;
-    } else {
-        DynRRTurnLog* p = dyn_rr_log_head;
-        while (p->next) p = p->next;
-        p->next = node;
-    }
-    dyn_prune_rr_logs(MAX_DYN_RR_LOGS);
-}
-
-void rr_dynamic_record_turn(int tid, const char* name, const char* op_detail,
-                            uint32_t quantum_used, uint32_t remaining_ticks, const char* status_str) {
-    dyn_append_rr_log(tid, name, op_detail, quantum_used, remaining_ticks, status_str);
-}
-
-static void dyn_upsert_thread_record(int tid, const char* name, const char* detail,
-                                     ThreadState state, uint32_t q_used, uint32_t t_ticks,
-                                     uint32_t burst, bool active) {
-    DynThreadRecord* curr = dyn_thread_head;
-    while (curr) {
-        if (curr->tid == tid) {
-            curr->state = state;
-            curr->quantum_used = q_used;
-            curr->total_ticks = t_ticks;
-            if (burst > 0) curr->burst_ticks = burst;
-            curr->active = active;
-            if (detail && detail[0]) strcpy(curr->op_detail, detail);
-            return;
-        }
-        curr = curr->next;
-    }
-
-    DynThreadRecord* rec = (DynThreadRecord*)kmalloc(sizeof(DynThreadRecord));
-    if (!rec) return;
-    rec->tid = tid;
-    strcpy(rec->name, name);
-    strcpy(rec->op_detail, detail ? detail : "-");
-    rec->state = state;
-    rec->quantum_used = q_used;
-    rec->total_ticks = t_ticks;
-    rec->burst_ticks = (burst == 0) ? 1 : burst;
-    rec->active = active;
-
-    // Masukkan di depan agar aktivitas baru menempati slot teratas & mendorong yang lama
-    rec->next = dyn_thread_head;
-    dyn_thread_head = rec;
-
-    dyn_prune_to_limit(MAX_DYN_THREADS);
-}
-
-static void dyn_run_rr_slices(int tid, const char* name, const char* detail, uint32_t burst) {
-    uint32_t remaining = (burst == 0) ? 1 : burst;
-    uint32_t used_so_far = 0;
-
-    dyn_upsert_thread_record(tid, name, detail, THREAD_NEW, 0, 0, remaining, true);
-    dyn_upsert_thread_record(tid, name, detail, THREAD_READY, 0, 0, remaining, true);
-
-    while (remaining > 0) {
-        uint32_t slice = (remaining > RR_QUANTUM_TICKS) ? RR_QUANTUM_TICKS : remaining;
-        used_so_far += slice;
-        remaining -= slice;
-        dyn_upsert_thread_record(tid, name, detail, THREAD_RUNNING, slice, used_so_far, burst, true);
-        const char* st = (remaining == 0) ? "TERMINATED" : "READY";
-        dyn_append_rr_log(tid, name, detail, slice, remaining, st);
-    }
-
-    dyn_upsert_thread_record(tid, name, detail, THREAD_TERMINATED, 0, used_so_far, burst, false);
-    dyn_prune_to_limit(MAX_DYN_THREADS);
-}
-
-int thread_create_dynamic(const char* name, const char* op_detail, uint32_t burst_ticks, void (*entry)(void)) {
-    (void)entry;
-    int tid = dyn_next_tid++;
-    dyn_current_tid = tid;
-    strcpy(dyn_current_name, name ? name : "CRUD_Thread");
-    strcpy(dyn_current_detail, op_detail ? op_detail : "-");
-    dyn_active_burst = (burst_ticks == 0) ? 1 : burst_ticks;
-
-    dyn_run_rr_slices(tid, dyn_current_name, dyn_current_detail, dyn_active_burst);
-    return tid;
-}
-
-void thread_trace_crud_op(const char* module_tag, const char* op_name, const char* target_name, uint32_t burst_ticks) {
-    if (dyn_trace_active) return;
-    dyn_trace_active = true;
-
-    uint32_t eflags;
-    asm volatile("pushfl; popl %0" : "=r"(eflags));
-    if ((eflags & 0x200) != 0) {
-        dyn_boot_phase = false;
-    }
-
-    char tname[32];
-    char detail[48];
-    tname[0] = '\0';
-    detail[0] = '\0';
-
-    size_t pos = 0;
-    const char* src1 = module_tag ? module_tag : "CRUD";
-    for (size_t i = 0; src1[i] && pos + 1 < sizeof(tname); i++) tname[pos++] = src1[i];
-    if (pos + 1 < sizeof(tname)) tname[pos++] = '_';
-    const char* src2 = op_name ? op_name : "OP";
-    for (size_t i = 0; src2[i] && pos + 1 < sizeof(tname); i++) tname[pos++] = src2[i];
-    tname[pos] = '\0';
-
-    size_t dpos = 0;
-    const char* s_op = op_name ? op_name : "op";
-    for (size_t i = 0; s_op[i] && dpos + 1 < sizeof(detail); i++) detail[dpos++] = s_op[i];
-    if (dpos + 1 < sizeof(detail)) detail[dpos++] = ':';
-    const char* s_tg = target_name ? target_name : "-";
-    for (size_t i = 0; s_tg[i] && dpos + 1 < sizeof(detail); i++) detail[dpos++] = s_tg[i];
-    detail[dpos] = '\0';
-
-    if (!dyn_boot_phase) {
-        thread_create_dynamic(tname, detail, burst_ticks, NULL);
-    }
-    dyn_trace_active = false;
-}
-
-void cmd_threads_dynamic(void) {
-    kprint("\n=== DAFTAR THREAD DINAMIS (MAKS. 4 SLOT, QUANTUM TETAP 3 TICK) ===\n");
-    kprint("SLOT | TID | NAMA THREAD          | STATUS     | DETAIL OPERASI\n");
-    kprint("-----+-----+----------------------+------------+----------------------\n");
-    DynThreadRecord* curr = dyn_thread_head;
-    if (!curr) {
-        kprint(" (Belum ada thread dinamis tercatat; jalankan operasi CRUD)\n");
-        return;
-    }
-    int slot = 1;
-    while (curr && slot <= MAX_DYN_THREADS) {
-        kprint("  "); kprint_int(slot++); kprint("  | ");
-        kprint_int(curr->tid); kprint("  | ");
-        kprint(curr->name);
-        int pad = 20 - (int)strlen(curr->name);
-        while (pad-- > 0) kprint(" ");
-        kprint(" | ");
-        kprint(state_to_str(curr->state));
-        pad = 10 - (int)strlen(state_to_str(curr->state));
-        while (pad-- > 0) kprint(" ");
-        kprint(" | ");
-        kprint(curr->op_detail);
-        kprint("\n");
-        curr = curr->next;
-    }
-}
-
-void cmd_demo_rr_dynamic(void) {
-    kprint("=== HISTORI ROUND-ROBIN DINAMIS (QUANTUM TETAP = ");
-    kprint_int(RR_QUANTUM_TICKS);
-    kprint(" TICK) ===\n");
-
-    DynRRTurnLog* log = dyn_rr_log_head;
-    if (!log) {
-        kprint(" (Belum ada histori giliran dinamis; jalankan operasi CRUD/race/deadlock)\n");
-        return;
-    }
-    int idx = 1;
-    while (log) {
-        kprint("Giliran "); kprint_int(idx++);
-        kprint(" [TID "); kprint_int(log->tid); kprint(" - "); kprint(log->name);
-        kprint(" ("); kprint(log->op_detail); kprint(")]: pakai ");
-        kprint_int((int)log->quantum_used);
-        kprint(" tick; sisa "); kprint_int((int)log->remaining_ticks);
-        kprint(" tick; status "); kprint(log->status_str); kprint("\n");
-        log = log->next;
-    }
-    kprint("Quantum maksimum 3 tick (30 ms); riwayat otomatis di-kfree agar heap hemat.\n");
-=======
->>>>>>> Stashed changes
 }

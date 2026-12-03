@@ -6,6 +6,7 @@ static uint8_t kernel_heap[HEAP_SIZE];
 
 typedef struct BlockHeader {
     size_t size;
+    size_t requested_size;
     bool is_free;
     struct BlockHeader* next;
 } BlockHeader;
@@ -15,6 +16,7 @@ static BlockHeader* free_list = NULL;
 void mm_init(void) {
     free_list = (BlockHeader*)kernel_heap;
     free_list->size = HEAP_SIZE - sizeof(BlockHeader);
+    free_list->requested_size = 0;
     free_list->is_free = true;
     free_list->next = NULL;
 }
@@ -31,6 +33,7 @@ void* kmalloc(size_t size) {
             if (curr->size > size + sizeof(BlockHeader) + 8) {
                 BlockHeader* next_block = (BlockHeader*)((uint8_t*)curr + sizeof(BlockHeader) + size);
                 next_block->size = curr->size - size - sizeof(BlockHeader);
+                next_block->requested_size = 0;
                 next_block->is_free = true;
                 next_block->next = curr->next;
 
@@ -38,6 +41,7 @@ void* kmalloc(size_t size) {
                 curr->next = next_block;
             }
             curr->is_free = false;
+            curr->requested_size = size;
             return (void*)((uint8_t*)curr + sizeof(BlockHeader));
         }
         curr = curr->next;
@@ -49,6 +53,7 @@ void kfree(void* ptr) {
     if (!ptr) return;
     BlockHeader* header = (BlockHeader*)((uint8_t*)ptr - sizeof(BlockHeader));
     header->is_free = true;
+    header->requested_size = 0;
 
     // Coalescing: gabungkan blok kosong yang bersebelahan
     BlockHeader* curr = free_list;
@@ -66,7 +71,7 @@ size_t mm_used_bytes(void) {
     size_t used = 0;
     BlockHeader* curr = free_list;
     while (curr != NULL) {
-        if (!curr->is_free) used += curr->size;
+        if (!curr->is_free) used += curr->requested_size;
         curr = curr->next;
     }
     return used;
@@ -102,12 +107,6 @@ void cmd_meminfo(void) {
 
     static const int MW[2] = { 18, 14 };
     kprint("=== STATUS MEMORI KERNEL (HEAP 64 KB) ===\n");
-<<<<<<< Updated upstream
-    kprint("Total Kapasitas : "); kprint_int(HEAP_SIZE); kprint(" bytes\n");
-    kprint("Memori Terpakai : "); kprint_int((int)used); kprint(" bytes\n");
-    kprint("Memori Tersedia : "); kprint_int((int)free_mem); kprint(" bytes\n");
-    kprint("Jumlah Blok     : "); kprint_int(blocks); kprint("\n");
-=======
     tbl_border(MW, 2);
     tbl_cell("KETERANGAN", MW[0], false); tbl_cell("NILAI", MW[1], true); tbl_end();
     tbl_border(MW, 2);
@@ -116,7 +115,6 @@ void cmd_meminfo(void) {
     mem_row("Memori Tersedia", (int)free_mem, true, MW);
     mem_row("Jumlah Blok", blocks, false, MW);
     tbl_border(MW, 2);
->>>>>>> Stashed changes
 }
 
 void cmd_test_oom(void) {
