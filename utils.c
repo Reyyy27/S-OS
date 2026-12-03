@@ -109,15 +109,31 @@ void term_putchar(char c) {
     redraw_view();
 }
 
+// Kunci cetak: interrupt dimatikan selama satu kali kprint agar teks dari beberapa
+// thread tidak tercampur saat thread di-preempt di tengah baris.
+static inline uint32_t print_lock(void) {
+    uint32_t flags;
+    asm volatile("pushfl; popl %0; cli" : "=r"(flags) : : "memory");
+    return flags;
+}
+
+static inline void print_unlock(uint32_t flags) {
+    if (flags & 0x200) asm volatile("sti" : : : "memory");
+}
+
 void kprint(const char* str) {
+    uint32_t flags = print_lock();
     for (size_t i = 0; str[i] != '\0'; i++) {
         term_putchar(str[i]);
     }
+    print_unlock(flags);
 }
 
 void kprint_int(int num) {
+    uint32_t flags = print_lock();
     if (num == 0) {
         term_putchar('0');
+        print_unlock(flags);
         return;
     }
     if (num < 0) {
@@ -133,6 +149,60 @@ void kprint_int(int num) {
     while (--i >= 0) {
         term_putchar(buf[i]);
     }
+    print_unlock(flags);
+}
+
+// ==========================================
+// HELPER TABEL (dipakai threads, rr, race, katalog, vfs, meminfo)
+// Pola satu baris: tbl_cell(...) berulang, lalu tbl_end().
+// ==========================================
+void tbl_border(const int* widths, int cols) {
+    char line[96];
+    int n = 0;
+    line[n++] = '+';
+    for (int c = 0; c < cols; c++) {
+        for (int i = 0; i < widths[c] + 2 && n < 92; i++) line[n++] = '-';
+        line[n++] = '+';
+    }
+    line[n++] = '\n';
+    line[n] = '\0';
+    kprint(line);
+}
+
+// Satu sel: "| isi<padding> ". right=true -> rata kanan (cocok untuk angka).
+void tbl_cell(const char* text, int width, bool right) {
+    char buf[96];
+    int n = 0;
+    int len = (int)strlen(text);
+    if (width > 76) width = 76;
+    if (len > width) len = width;          // teks terlalu panjang dipotong
+    buf[n++] = '|';
+    buf[n++] = ' ';
+    if (right) for (int i = len; i < width; i++) buf[n++] = ' ';
+    for (int i = 0; i < len; i++) buf[n++] = text[i];
+    if (!right) for (int i = len; i < width; i++) buf[n++] = ' ';
+    buf[n++] = ' ';
+    buf[n] = '\0';
+    kprint(buf);
+}
+
+void tbl_cell_int(int value, int width) {
+    char buf[16];
+    int n = 0;
+    bool neg = value < 0;
+    unsigned int v = neg ? (unsigned int)(-value) : (unsigned int)value;
+    char tmp[12];
+    int t = 0;
+    if (v == 0) tmp[t++] = '0';
+    while (v > 0) { tmp[t++] = (char)('0' + v % 10); v /= 10; }
+    if (neg) buf[n++] = '-';
+    while (t > 0) buf[n++] = tmp[--t];
+    buf[n] = '\0';
+    tbl_cell(buf, width, true);
+}
+
+void tbl_end(void) {
+    kprint("|\n");
 }
 
 // PS/2 Keyboard Scancode Set 1 -> ASCII

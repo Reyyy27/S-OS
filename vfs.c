@@ -85,19 +85,47 @@ bool vfs_delete(const char* filename) {
 }
 
 void vfs_list(void) {
+<<<<<<< Updated upstream
+=======
+    static const int FW[3] = { 3, 24, 10 };
+    mutex_lock(&mutex_vfs);
+>>>>>>> Stashed changes
     kprint("=== DAFTAR FILE DI RAMDISK (VFS) ===\n");
+    tbl_border(FW, 3);
+    tbl_cell("NO", FW[0], true); tbl_cell("NAMA FILE", FW[1], false);
+    tbl_cell("UKURAN", FW[2], true); tbl_end();
+    tbl_border(FW, 3);
     int count = 0;
     for (int i = 0; i < MAX_FILES; i++) {
         if (ramdisk[i].is_used) {
-            kprint(" - ");
-            kprint(ramdisk[i].filename);
-            kprint(" (");
-            kprint_int((int)strlen(ramdisk[i].content));
-            kprint(" bytes)\n");
             count++;
+            tbl_cell_int(count, FW[0]);
+            tbl_cell(ramdisk[i].filename, FW[1], false);
+            // ukuran dalam byte, mis. "12 bytes"
+            char size_text[20];
+            int n = 0;
+            int size = (int)strlen(ramdisk[i].content);
+            char tmp[12]; int t = 0;
+            if (size == 0) tmp[t++] = '0';
+            while (size > 0) { tmp[t++] = (char)('0' + size % 10); size /= 10; }
+            while (t > 0) size_text[n++] = tmp[--t];
+            const char* unit = " bytes";
+            for (const char* q = unit; *q; q++) size_text[n++] = *q;
+            size_text[n] = '\0';
+            tbl_cell(size_text, FW[2], true);
+            tbl_end();
         }
     }
+<<<<<<< Updated upstream
     if (count == 0) kprint(" (RAMDisk kosong)\n");
+=======
+    if (count == 0) {
+        tbl_cell("(RAMDisk kosong)", 3 + 24 + 10 + 6, false);
+        tbl_end();
+    }
+    tbl_border(FW, 3);
+    mutex_unlock(&mutex_vfs);
+>>>>>>> Stashed changes
 }
 
 void vfs_usage(size_t* file_count, size_t* stored_bytes) {

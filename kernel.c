@@ -23,15 +23,22 @@ static void print_help(void) {
     kprint("6. hapus <id>                : Hapus barang - Manager only (Syarat 6 & 8)\n");
     kprint("7. meminfo                   : Lihat penggunaan heap\n");
     kprint("8. vfs_ls                    : Lihat file di RAMDisk\n");
-    kprint("9. threads                   : Lihat status kernel thread (Syarat 2 & 3)\n");
-    kprint("10. test_race <on|off>       : Uji Race Condition & Mutex (Syarat 4)\n");
+    kprint("9. threads                   : Tabel kernel thread, maks 5 baris (Syarat 2)\n");
+    kprint("10. race [off|on]            : Demo race condition vs mutex (Syarat 4)\n");
     kprint("11. test_deadlock            : Uji deadlock (fix_dl untuk solusinya)\n");
     kprint("12. clear                    : Bersihkan layar\n");
     kprint("13. ubah <id> <nama> <hrg> <stk> : Ubah data barang (Manager only)\n");
+<<<<<<< Updated upstream
     kprint("14. demo_rr                  : Demo Round-Robin dinamis (quantum tetap 3 tick)\n");
     kprint("15. exit                     : Matikan SOS dan keluar dari QEMU\n");
+=======
+    kprint("14. rr [A B C]               : Round Robin Task A-C s.d. TERMINATED (Syarat 3)\n");
+    kprint("15. demo                     : Demo 2 thread, alur NEW -> TERMINATED (Syarat 2)\n");
+    kprint("16. exit                     : Matikan SOS dan keluar dari QEMU\n");
+>>>>>>> Stashed changes
     kprint("   Pilih angka saja; sistem akan meminta parameter jika diperlukan.\n");
     kprint("   Perintah tambahan: test_oom, fix_dl, vfs_read/create/update/del.\n");
+    kprint("   Round Robin: ketik 'rr' (bawaan), 'rr 9 6 12' (burst sendiri), 'rr help'.\n");
 }
 
 static void wait_for_start_key(void) {
@@ -66,13 +73,13 @@ static void join_args(char* dest, size_t capacity, char* argv[], int first, int 
 static void expand_menu_number(char* line) {
     static const char* const commands[] = {
         "katalog", "cari", "beli", "login", "tambah", "hapus",
-        "meminfo", "vfs_ls", "threads", "test_race", "test_deadlock", "clear", "ubah", "demo_rr", "exit"
+        "meminfo", "vfs_ls", "threads", "race", "test_deadlock", "clear", "ubah", "rr", "demo", "exit"
     };
     if (line[0] < '1' || line[0] > '9') return;
     int number = line[0] - '0';
     int offset = 1;
     if (line[offset] >= '0' && line[offset] <= '9') number = number * 10 + line[offset++] - '0';
-    if (number < 1 || number > 15 || (line[offset] != '\0' && line[offset] != ' ')) return;
+    if (number < 1 || number > 16 || (line[offset] != '\0' && line[offset] != ' ')) return;
     while (line[offset] == ' ') offset++;
 
     char expanded[128];
@@ -166,11 +173,17 @@ static void prompt_menu_arguments(char* line, size_t capacity) {
         read_input_line("ID barang: ", line, capacity);
         if (line[0]) prepend_command(line, capacity, "hapus");
     } else if (strcmp(line, "10") == 0) {
-        read_input_line("Tes race (on/off): ", line, capacity);
-        if (line[0]) prepend_command(line, capacity, "test_race");
+        read_input_line("Mode race (off/on, kosong = keduanya): ", line, capacity);
+        prepend_command(line, capacity, "race");
     } else if (strcmp(line, "13") == 0) {
         read_input_line("ID nama harga stok: ", line, capacity);
         if (line[0]) prepend_command(line, capacity, "ubah");
+<<<<<<< Updated upstream
+=======
+    } else if (strcmp(line, "14") == 0) {
+        read_input_line("Burst A B C (kosong = bawaan 8 14 5, help = penjelasan): ", line, capacity);
+        prepend_command(line, capacity, "rr");
+>>>>>>> Stashed changes
     }
 }
 
@@ -260,6 +273,7 @@ static void execute_command(char* line) {
         }
     } else if (strcmp(argv[0], "threads") == 0) {
         cmd_threads();
+<<<<<<< Updated upstream
         cmd_threads_dynamic();
     } else if (strcmp(argv[0], "test_race") == 0) {
         if (argc < 2) kprint("Penggunaan: test_race <on|off>\n");
@@ -267,6 +281,14 @@ static void execute_command(char* line) {
         else cmd_test_race(false);
     } else if (strcmp(argv[0], "demo_rr") == 0) {
         cmd_demo_rr_dynamic();
+=======
+    } else if (strcmp(argv[0], "race") == 0 || strcmp(argv[0], "test_race") == 0) {
+        cmd_race(argc >= 2 ? argv[1] : NULL);
+    } else if (strcmp(argv[0], "rr") == 0 || strcmp(argv[0], "demo_rr") == 0) {
+        cmd_rr(argc >= 2 ? argv[1] : NULL, argc >= 3 ? argv[2] : NULL, argc >= 4 ? argv[3] : NULL);
+    } else if (strcmp(argv[0], "demo") == 0 || strcmp(argv[0], "demo_thread") == 0) {
+        cmd_demo_thread();
+>>>>>>> Stashed changes
     } else if (strcmp(argv[0], "test_deadlock") == 0) {
         cmd_test_deadlock();
     } else if (strcmp(argv[0], "fix_dl") == 0) {
@@ -288,7 +310,7 @@ void kernel_main(void) {
     mart_init();
     print_banner();
     wait_for_start_key();
-    kprint("\nOS siap. Berikut menu perintah:\n\n");
+    kprint("\nOS siap. Ketik 'rr' untuk demo Round Robin Task A/B/C (berwarna).\n\n");
     print_help();
 
     char cmd_buf[128];

@@ -32,6 +32,131 @@ void cmd_login(const char* role_str) {
     term_set_color(15, 0);
 }
 
+<<<<<<< Updated upstream
+=======
+static int mart_job_entry(void* context) {
+    MartJob* job = (MartJob*)context;
+    job->result = MART_RESULT_FAILED;
+    mutex_lock(&inventory_mutex);
+
+    if (job->operation == MART_JOB_LIST) {
+        static const int KW[4] = { 3, 22, 10, 5 };
+        kprint("=== KATALOG INVENTARIS SOS ===\n");
+        tbl_border(KW, 4);
+        tbl_cell("ID", KW[0], true); tbl_cell("NAMA BARANG", KW[1], false);
+        tbl_cell("HARGA (Rp)", KW[2], true); tbl_cell("STOK", KW[3], true); tbl_end();
+        tbl_border(KW, 4);
+        if (!head_barang) {
+            tbl_cell("(Katalog kosong)", 22 + 3 + 10 + 5 + 9, false);
+            tbl_end();
+        } else {
+            for (Barang* item = head_barang; item; item = item->next) {
+                tbl_cell_int(item->id, KW[0]);
+                tbl_cell(item->nama, KW[1], false);
+                tbl_cell_int(item->harga, KW[2]);
+                tbl_cell_int(item->stok, KW[3]);
+                tbl_end();
+            }
+        }
+        tbl_border(KW, 4);
+        job->result = MART_RESULT_OK;
+    } else if (job->operation == MART_JOB_SEARCH) {
+        static const int KW[4] = { 3, 22, 10, 5 };
+        kprint("Hasil pencarian untuk '"); kprint(job->text); kprint("':\n");
+        tbl_border(KW, 4);
+        tbl_cell("ID", KW[0], true); tbl_cell("NAMA BARANG", KW[1], false);
+        tbl_cell("HARGA (Rp)", KW[2], true); tbl_cell("STOK", KW[3], true); tbl_end();
+        tbl_border(KW, 4);
+        int found = 0;
+        for (Barang* item = head_barang; item; item = item->next) {
+            if (str_contains_icase(item->nama, job->text)) {
+                tbl_cell_int(item->id, KW[0]);
+                tbl_cell(item->nama, KW[1], false);
+                tbl_cell_int(item->harga, KW[2]);
+                tbl_cell_int(item->stok, KW[3]);
+                tbl_end();
+                found++;
+            }
+        }
+        if (found == 0) {
+            tbl_cell("(tidak ada yang cocok)", 22 + 3 + 10 + 5 + 9, false);
+            tbl_end();
+        }
+        tbl_border(KW, 4);
+        job->result_value = found;
+        job->result = MART_RESULT_OK;
+    } else if (job->operation == MART_JOB_CREATE) {
+        if (add_barang_unlocked(job->text, job->price, job->stock)) {
+            job->result = MART_RESULT_OK;
+        } else {
+            job->result = MART_RESULT_OUT_OF_MEMORY;
+        }
+    } else if (job->operation == MART_JOB_UPDATE) {
+        Barang* item = find_barang_unlocked(job->id);
+        if (!item) {
+            job->result = MART_RESULT_NOT_FOUND;
+        } else {
+            copy_item_name(item->nama, job->text);
+            item->harga = job->price;
+            item->stok = job->stock;
+            job->result = MART_RESULT_OK;
+        }
+    } else if (job->operation == MART_JOB_DELETE) {
+        Barang* previous = NULL;
+        Barang* item = head_barang;
+        while (item && item->id != job->id) {
+            previous = item;
+            item = item->next;
+        }
+        if (!item) {
+            job->result = MART_RESULT_NOT_FOUND;
+        } else {
+            if (previous) previous->next = item->next;
+            else head_barang = item->next;
+            kfree(item);
+            job->result = MART_RESULT_OK;
+        }
+    } else if (job->operation == MART_JOB_BUY) {
+        Barang* item = find_barang_unlocked(job->id);
+        if (!item) {
+            job->result = MART_RESULT_NOT_FOUND;
+        } else if (item->stok < job->quantity) {
+            job->result = MART_RESULT_OUT_OF_STOCK;
+        } else if (item->harga > 0 && job->quantity > 2147483647 / item->harga) {
+            job->result = MART_RESULT_TOTAL_OVERFLOW;
+        } else {
+            item->stok -= job->quantity;
+            job->price = item->harga;
+            job->result_value = item->harga * job->quantity;
+            copy_item_name(job->text, item->nama);
+            if (vfs_update("struk.txt", item->nama))
+                kprint("[VFS] struk.txt diperbarui.\n");
+            else
+                kprint("[VFS] Gagal memperbarui struk.txt.\n");
+            job->result = MART_RESULT_OK;
+        }
+    }
+
+    mutex_unlock(&inventory_mutex);
+    return job->result == MART_RESULT_OK;
+}
+
+static bool run_mart_job(MartJob* job, const char* job_type) {
+    int tid = thread_create_with_context(job_type, job_type, mart_job_entry, job, sizeof(*job));
+    if (tid < 0) {
+        kprint("[THREAD ERROR] Slot thread penuh atau konteks pekerjaan tidak valid; operasi tidak dijalankan.\n");
+        return false;
+    }
+    MartJob completed;
+    if (!thread_join(tid, &completed, sizeof(completed))) {
+        kprint("[THREAD ERROR] Gagal menunggu hasil TID "); kprint_int(tid); kprint(".\n");
+        return false;
+    }
+    *job = completed;
+    return job->result == MART_RESULT_OK;
+}
+
+>>>>>>> Stashed changes
 void cmd_list_barang(void) {
     kprint("=== KATALOG INVENTARIS SOS ===\n");
     kprint("ID  | NAMA BARANG          | HARGA (Rp) | STOK\n");
@@ -204,5 +329,11 @@ void cmd_beli_barang(int id, int qty) {
         }
         curr = curr->next;
     }
+<<<<<<< Updated upstream
     kprint("[KASIR] ID Barang tidak ditemukan.\n");
+=======
+    kprint("[STRUK] Terjual: "); kprint(job.text);
+    kprint(" x"); kprint_int(quantity);
+    kprint(" = Rp "); kprint_int(job.result_value); kprint("\n");
+>>>>>>> Stashed changes
 }

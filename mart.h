@@ -26,6 +26,12 @@ void kprint(const char* str);
 void kprint_int(int num);
 void kprint_hex(uint32_t num);
 char keyboard_getchar(void);
+
+// Helper tabel ASCII: tbl_border -> (tbl_cell ... tbl_end) per baris -> tbl_border
+void tbl_border(const int* widths, int cols);
+void tbl_cell(const char* text, int width, bool right);
+void tbl_cell_int(int value, int width);
+void tbl_end(void);
 char ascii_to_lower(char c);
 
 // String utilities (freestanding)
@@ -68,6 +74,14 @@ typedef enum {
     THREAD_TERMINATED
 } ThreadState;
 
+<<<<<<< Updated upstream
+=======
+#define THREAD_MAX_THREADS 12
+#define THREAD_CONTEXT_SIZE 64
+
+typedef int (*ThreadContextEntry)(void* context);
+
+>>>>>>> Stashed changes
 typedef struct {
     int tid;
     char name[24];
@@ -76,6 +90,17 @@ typedef struct {
     uint8_t stack[4096];
     bool active;
     const char* wait_reason;
+<<<<<<< Updated upstream
+=======
+    volatile uint32_t cpu_ticks;
+    volatile uint32_t turns;     // berapa kali dapat giliran CPU
+    volatile uint32_t preempts;  // berapa kali di-preempt oleh PIT (kuantum habis)
+    ThreadContextEntry context_entry;
+    uint32_t context_size;
+    uint32_t context_words[THREAD_CONTEXT_SIZE / sizeof(uint32_t)];
+    int result_code;
+    bool has_result;
+>>>>>>> Stashed changes
 } TCB;
 
 typedef struct {
@@ -88,6 +113,13 @@ void idt_init(void);
 void pit_init(uint32_t freq);
 void scheduler_init(void);
 int thread_create(const char* name, void (*entry)(void));
+<<<<<<< Updated upstream
+=======
+int thread_create_with_context(const char* name, const char* job_type,
+                               ThreadContextEntry entry, const void* context, size_t context_size);
+bool thread_join(int tid, void* context_out, size_t context_size);
+int thread_available_slots(void);
+>>>>>>> Stashed changes
 void thread_yield(void);
 void thread_sleep_ticks(int ticks);
 void cmd_threads(void);
@@ -96,8 +128,14 @@ void mutex_init(Mutex* m, const char* name);
 void mutex_lock(Mutex* m);
 void mutex_unlock(Mutex* m);
 
+<<<<<<< Updated upstream
 void cmd_test_race(bool use_mutex);
 void cmd_demo_round_robin(void);
+=======
+void cmd_rr(const char* a, const char* b, const char* c); // rr | rr <A> <B> <C> | rr help
+void cmd_demo_thread(void);         // demo siklus hidup thread NEW..TERMINATED
+void cmd_race(const char* mode);    // race | race off | race on
+>>>>>>> Stashed changes
 void cmd_test_deadlock(void);
 void cmd_fix_deadlock(void);
 
