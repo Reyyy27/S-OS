@@ -18,7 +18,7 @@ static void print_help(void) {
     kprint("1. katalog                   : Tampilkan semua barang\n");
     kprint("2. cari <kata_kunci>         : Cari barang (misal: cari indomie)\n");
     kprint("3. beli <id> <jumlah>        : Transaksi kasir & simpan ke VFS\n");
-    kprint("4. login <kasir|manager>     : Ganti hak akses pengguna (Syarat 8)\n");
+    kprint("4. login <kasir|manager>     : Manager memerlukan password (Syarat 8)\n");
     kprint("5. tambah <nama> <hrg> <stk> : Tambah barang - Manager only (Syarat 6 & 8)\n");
     kprint("6. hapus <id>                : Hapus barang - Manager only (Syarat 6 & 8)\n");
     kprint("7. meminfo                   : Lihat penggunaan heap\n");
@@ -111,7 +111,7 @@ static void print_live_status(void) {
     term_set_color(15, 0);
 }
 
-static void read_input_line(const char* prompt, char* buffer, size_t capacity) {
+static void read_input_line(const char* prompt, char* buffer, size_t capacity, bool mask_input) {
     size_t idx = 0;
     if (prompt) kprint(prompt);
     while (1) {
@@ -132,7 +132,7 @@ static void read_input_line(const char* prompt, char* buffer, size_t capacity) {
         } else if (idx + 1 < capacity) {
             c = ascii_to_lower(c);
             buffer[idx++] = c;
-            char tmp[2] = { c, '\0' };
+            char tmp[2] = { mask_input ? '*' : c, '\0' };
             kprint(tmp);
         }
     }
@@ -153,28 +153,28 @@ static void prepend_command(char* line, size_t capacity, const char* command) {
 
 static void prompt_menu_arguments(char* line, size_t capacity) {
     if (strcmp(line, "2") == 0) {
-        read_input_line("Kata kunci: ", line, capacity);
+        read_input_line("Kata kunci: ", line, capacity, false);
         if (line[0]) prepend_command(line, capacity, "cari");
     } else if (strcmp(line, "3") == 0) {
-        read_input_line("ID dan jumlah (contoh: 1 2): ", line, capacity);
+        read_input_line("ID dan jumlah (contoh: 1 2): ", line, capacity, false);
         if (line[0]) prepend_command(line, capacity, "beli");
     } else if (strcmp(line, "4") == 0) {
-        read_input_line("Role (kasir/manager): ", line, capacity);
+        read_input_line("Role (kasir/manager): ", line, capacity, false);
         if (line[0]) prepend_command(line, capacity, "login");
     } else if (strcmp(line, "5") == 0) {
-        read_input_line("Nama harga stok (contoh: susu_uht 6000 30): ", line, capacity);
+        read_input_line("Nama harga stok (contoh: susu_uht 6000 30): ", line, capacity, false);
         if (line[0]) prepend_command(line, capacity, "tambah");
     } else if (strcmp(line, "6") == 0) {
-        read_input_line("ID barang: ", line, capacity);
+        read_input_line("ID barang: ", line, capacity, false);
         if (line[0]) prepend_command(line, capacity, "hapus");
     } else if (strcmp(line, "10") == 0) {
-        read_input_line("Mode race (off/on, kosong = keduanya): ", line, capacity);
+        read_input_line("Mode race (off/on, kosong = keduanya): ", line, capacity, false);
         prepend_command(line, capacity, "race");
     } else if (strcmp(line, "13") == 0) {
-        read_input_line("ID nama harga stok: ", line, capacity);
+        read_input_line("ID nama harga stok: ", line, capacity, false);
         if (line[0]) prepend_command(line, capacity, "ubah");
     } else if (strcmp(line, "14") == 0) {
-        read_input_line("Burst A B C (kosong = bawaan 8 14 5, help = penjelasan): ", line, capacity);
+        read_input_line("Burst A B C (kosong = bawaan 8 14 5, help = penjelasan): ", line, capacity, false);
         prepend_command(line, capacity, "rr");
     }
 }
@@ -213,8 +213,16 @@ static void execute_command(char* line) {
             kprint("Penggunaan: beli <id_positif> <jumlah_positif>\n");
         else cmd_beli_barang(id, qty);
     } else if (strcmp(argv[0], "login") == 0) {
-        if (argc < 2) kprint("Penggunaan: login <kasir|manager>\n");
-        else cmd_login(argv[1]);
+        if (argc != 2) {
+            kprint("Penggunaan: login <kasir|manager>\n");
+        } else if (strcmp(argv[1], "manager") == 0) {
+            char password[32];
+            read_input_line("Password manager: ", password, sizeof(password), true);
+            cmd_login(argv[1], password);
+            for (size_t i = 0; i < sizeof(password); i++) password[i] = '\0';
+        } else {
+            cmd_login(argv[1], NULL);
+        }
     } else if (strcmp(argv[0], "tambah") == 0) {
         int price, stock;
         if (argc < 4 || !parse_nonnegative_int(argv[2], &price) || !parse_nonnegative_int(argv[3], &stock))
@@ -298,7 +306,7 @@ void kernel_main(void) {
     char cmd_buf[128];
     while (1) {
         print_live_status();
-        read_input_line(NULL, cmd_buf, sizeof(cmd_buf));
+        read_input_line(NULL, cmd_buf, sizeof(cmd_buf), false);
         prompt_menu_arguments(cmd_buf, sizeof(cmd_buf));
         execute_command(cmd_buf);
     }

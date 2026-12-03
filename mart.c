@@ -86,8 +86,15 @@ void mart_init(void) {
     current_role = ROLE_KASIR;
 }
 
-void cmd_login(const char* role_str) {
+void cmd_login(const char* role_str, const char* password) {
     if (strcmp(role_str, "manager") == 0) {
+        if (!password || strcmp(password, "manager123") != 0) {
+            current_role = ROLE_KASIR;
+            term_set_color(12, 0);
+            kprint("[AUTH] Password manager salah. Akses kembali sebagai KASIR.\n");
+            term_set_color(15, 0);
+            return;
+        }
         current_role = ROLE_MANAGER;
         term_set_color(10, 0);
         kprint("[AUTH] Login berhasil sebagai MANAGER (Akses Penuh).\n");
