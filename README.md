@@ -44,7 +44,7 @@ make run
 
 6. **Alokator Memori Dinamis (`kmalloc` & `kfree`)**
    - Ketik `meminfo` untuk melihat kapasitas awal heap (64 KB).
-   - Login sebagai manager (`login manager`), lalu `tambah Susu_UHT 6000 30` dan lihat pemakaian heap di prompt (memori terpakai bertambah).
+   - Login sebagai manager dengan `login manager`, lalu masukkan password `manager123` saat diminta (input password tidak ditampilkan). Jalankan `tambah Susu_UHT 6000 30` dan lihat pemakaian heap di prompt (memori terpakai bertambah).
    - Ubah barang dengan `ubah 6 Susu_UHT 6500 25`, lalu hapus dengan `hapus 6` (pemakaian heap berkurang).
    - Ketik `hapus 6` dan cek `meminfo` lagi (memori terpakai berkurang / dilepas).
    - Ketik `test_oom` untuk menguji alokasi berulang sampai penuh dan menangani *Out of Memory* secara aman tanpa crash.
@@ -59,7 +59,7 @@ make run
 
 8. **Proteksi & Hak Akses**
    - Secara default role adalah `kasir`. Coba ketik `hapus 1` -> Sistem akan menolak dengan pesan `[ACCESS DENIED]`.
-   - Ketik `login manager`, lalu coba `hapus 1` lagi -> Berhasil dieksekusi.
+   - Ketik `login manager`, masukkan password `manager123`, lalu coba `hapus 1` lagi -> Berhasil dieksekusi.
 
 9. **Keluar dari OS**
    - Ketik `exit` atau pilih menu `15` untuk mematikan SOS dan keluar dari QEMU.

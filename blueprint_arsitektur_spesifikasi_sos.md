@@ -75,7 +75,7 @@
 | **5** | **Deadlock** | Dua thread kasir mengunci `mutex_edc` dan `mutex_printer` secara berlawanan (*circular wait*). Pemulihan menghentikan kedua thread deadlock dan mereset mutex. | `test_deadlock` (cek via `threads`) dan `fix_dl` (solusi) |
 | **6** | **Alokator Memori Dinamis** | Fungsi `kmalloc()` dan `kfree()` di atas *kernel heap* 64 KB. Mengembalikan `NULL` secara aman jika kapasitas habis (*Out of Memory*). | `meminfo`, `tambah`, `hapus`, `test_oom` |
 | **7** | **Virtual File System (VFS)** | Array struktur `RamFile` di RAM sebagai penyimpanan berkas teks virtual (default: `info_toko.txt` dan `struk.txt`). | `vfs_ls`, `vfs_create`, `vfs_read`, `vfs_update`, `vfs_del` |
-| **8** | **Proteksi & Hak Akses** | Pemisahan peran pengguna berbasis *role* (`ROLE_KASIR` vs `ROLE_MANAGER`) yang membatasi akses modifikasi inventaris dan memori. | `login kasir`, `login manager`, `tambah`, `hapus` |
+| **8** | **Proteksi & Hak Akses** | Pemisahan peran pengguna berbasis *role* (`ROLE_KASIR` vs `ROLE_MANAGER`) yang membatasi akses modifikasi inventaris dan memori. Login manager meminta password `manager123`; input password disamarkan. | `login kasir`, `login manager`, `tambah`, `hapus` |
 
 ---
 
@@ -137,7 +137,7 @@ typedef struct BlockHeader {
 1. **Verifikasi Hak Akses & Manajemen Memori:**
    * Jalankan `meminfo` untuk mencatat kapasitas memori terpakai awal.
    * Dalam mode default (`kasir`), jalankan `hapus 1` $\rightarrow$ sistem menolak (`[ACCESS DENIED]`).
-   * Jalankan `login manager`, lalu `tambah Susu_UHT 6000 25` $\rightarrow$ `meminfo` menunjukkan kenaikan memori terpakai.
+   * Jalankan `login manager`, masukkan password `manager123`, lalu `tambah Susu_UHT 6000 25` $\rightarrow$ `meminfo` menunjukkan kenaikan memori terpakai.
    * Jalankan `hapus 6` $\rightarrow$ `meminfo` menunjukkan memori kembali dilepaskan (`kfree`).
    * Jalankan `test_oom` $\rightarrow$ sistem mengalokasikan blok 4 KB hingga penuh dan menangkap kondisi *Out of Memory* tanpa *kernel crash*.
 

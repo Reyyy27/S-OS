@@ -143,7 +143,7 @@ typedef struct Barang {
 } Barang;
 
 void mart_init(void);
-void cmd_login(const char* role_str);
+void cmd_login(const char* role_str, const char* password);
 void cmd_list_barang(void);
 void cmd_cari_barang(const char* keyword);
 bool cmd_tambah_barang(const char* nama, int harga, int stok);
