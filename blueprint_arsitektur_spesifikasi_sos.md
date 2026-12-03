@@ -69,8 +69,8 @@
 | No | Ketentuan Minimum | Implementasi Teknis di SOS | Perintah Pengujian CLI |
 | :--- | :--- | :--- | :--- |
 | **1** | **Bootstrapping & CLI Kernel** | Booting Multiboot di QEMU menampilkan banner ASCII **SOS** dan menerima input keyboard PS/2 ke dalam shell internal. | `help`, `katalog`, `cari <kata>`, `beli <id> <qty>` |
-| **2** | **Pengelolaan Proses & Thread** | Struktur *Thread Control Block* (`TCB`) dengan alokasi stack privat 4 KB per thread dan transisi status `NEW`, `READY`, `RUNNING`, `WAITING`, `TERMINATED`. | `threads` |
-| **3** | **Penjadwalan CPU Preemptive** | Timer hardware PIT (100 Hz) memicu `IRQ0`; demo Round-Robin memakai quantum tetap 3 tick dan total kebutuhan CPU task A-D sebesar 5, 8, 4, dan 10 tick. Histori sisa waktu ditampilkan setelah selesai. | `demo_rr` (atau pilih menu `14`) |
+| **2** | **Pengelolaan Proses & Thread** | Satu sistem `TCB` dengan stack privat 4 KB, TID unik, slot yang dapat digunakan kembali, dan histori status/hasil thread selesai berkapasitas tetap. Operasi katalog minimarket dijalankan sebagai kernel thread berkonteks. | `threads`, `katalog`, `tambah`, `ubah`, `hapus`, `beli` |
+| **3** | **Penjadwalan CPU Preemptive** | Timer hardware PIT (100 Hz) memicu `IRQ0`; Round-Robin memakai quantum tetap 3 tick. Jumlah task dan kebutuhan CPU ditentukan saat perintah berjalan (1–7 task, 1–200 tick per task), dan histori giliran berasal dari tick PIT. | `demo_rr 3 5 8 4` (atau pilih menu `14`, lalu isi argumen) |
 | **4** | **Sinkronisasi** | Implementasi *Mutex* (`mutex_lock`, `mutex_unlock`) untuk melindungi variabel bersama `shared_stok_promo` dari akses paralel dua thread kasir. | `test_race off` (terjadi *race condition*) vs `test_race on` (data konsisten) |
 | **5** | **Deadlock** | Dua thread kasir mengunci `mutex_edc` dan `mutex_printer` secara berlawanan (*circular wait*). Pemulihan menghentikan kedua thread deadlock dan mereset mutex. | `test_deadlock` (cek via `threads`) dan `fix_dl` (solusi) |
 | **6** | **Alokator Memori Dinamis** | Fungsi `kmalloc()` dan `kfree()` di atas *kernel heap* 64 KB. Mengembalikan `NULL` secara aman jika kapasitas habis (*Out of Memory*). | `meminfo`, `tambah`, `hapus`, `test_oom` |
@@ -130,9 +130,9 @@ typedef struct BlockHeader {
 ## 6. Skenario Demonstrasi & Verifikasi
 
 0. **Verifikasi Histori Time Quantum Round-Robin:**
-   * Jalankan `demo_rr` atau pilih menu `14`.
-   * Quantum tetap 3 tick PIT (30 ms); total kebutuhan CPU task A, B, C, dan D masing-masing 5, 8, 4, dan 10 tick.
-   * Histori menampilkan waktu yang dipakai, sisa kebutuhan CPU, dan status task. Contohnya, task A memakai 3 tick lalu 2 tick, kemudian `TERMINATED`.
+   * Jalankan `demo_rr 3 5 8 4` untuk membuat tiga task kernel dengan kebutuhan CPU berbeda, atau pilih menu `14` lalu masukkan jumlah task dan kebutuhan tick.
+   * Quantum tetap 3 tick PIT (30 ms); jumlah task maksimum 7 dan setiap kebutuhan CPU harus 1–200 tick.
+   * Histori menampilkan giliran, waktu CPU aktual, sisa kebutuhan, serta status `TERMINATED`. Ketik `threads` untuk memeriksa TID, status, jenis pekerjaan, tick CPU, dan histori status yang tersimpan.
 
 1. **Verifikasi Hak Akses & Manajemen Memori:**
    * Jalankan `meminfo` untuk mencatat kapasitas memori terpakai awal.
